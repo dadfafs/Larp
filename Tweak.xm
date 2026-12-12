@@ -8,6 +8,9 @@
 #import "Menu.h"
 #import "leon.h"
 
+// Подключаем il2cpp для поиска по именам
+#import "il2cpp.h"
+
 // --- БАЗА UNITY ---
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
@@ -18,46 +21,49 @@ uintptr_t get_unity_base() {
 }
 
 // ==========================================
-// 1. БЕЗОПАСНЫЕ ХУКИ (СТРАТЕГИЯ КЛОДА)
+// 1. БЕЗОПАСНЫЕ ХУКИ
 // ==========================================
-// Блокируем отправку отчета (уже делали)
 static void (*orig_Report)(void*, void*, void*) = NULL;
 static void (*orig_Post)(void*, void*, void*) = NULL;
 static bool (*orig_IsSystemDylib)(void*) = NULL;
+static void (*orig_ACM_Init)(void*) = NULL;
+static void (*orig_ACM_Start)(void*) = NULL;
 
 static void hook_Report(void* s, void* t, void* d) { }
 static void hook_Post(void* s, void* t, void* d) { }
 static bool hook_IsSystemDylib(void* s) { return true; }
-
-// Хукаем AntiCheatManager, чтобы он не запускал проверки
-static void (*orig_ACM_Init)(void*) = NULL;
-static void (*orig_ACM_Start)(void*) = NULL;
-
-static void hook_ACM_Init(void* s) { } // Блокируем инициализацию менеджера
-static void hook_ACM_Start(void* s) { } // Блокируем запуск проверок
+static void hook_ACM_Init(void* s) { }
+static void hook_ACM_Start(void* s) { }
 
 void setup_bypass() {
-    uintptr_t base = get_unity_base();
-    if (!base) return;
+    Il2CppAttach(); // Инициализируем поиск по именам
 
-    // SRIosAc: блокируем отчет и проверку файлов
-    DobbyHook((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
-    DobbyHook((void*)(base + 0x184DD74), (void*)hook_Post, (void**)&orig_Post);
-    DobbyHook((void*)(base + 0x184CD40), (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
+    Il2CppMethod& getClass(const char* namespaze, const char* className);
+    uint64_t getMethod(const char* methodName, int argsCount);
+    Il2CppMethod methodAccess("Project.Plugins_d.dll"); // Это стандартная библиотека, откуда грузятся методы
 
-    // AntiCheatManager: блокируем запуск сканеров
-    // Оффсет 0x1849068 - это метод, который инициализирует менеджер (FBGDAHCFGFDFCCD)
-    DobbyHook((void*)(base + 0x1849068), (void*)hook_ACM_Init, (void**)&orig_ACM_Init);
+    // Ищем SRIosAc по НЕЙМСПЕЙСУ, а не по цифрам
+    uint64_t reportOffset = methodAccess.getClass("Axlebolt.Standoff.Anitcheat", "SRIosAc").getMethod("Report", 2);
+    uint64_t postOffset = methodAccess.getClass("Axlebolt.Standoff.Anitcheat", "SRIosAc").getMethod("Post", 2);
+    uint64_t isSysOffset = methodAccess.getClass("Axlebolt.Standoff.Anitcheat", "SRIosAc").getMethod("IsSystemDylib", 1);
     
-    // Оффсет 0x1849CF4 - это DFGGDBEHCEGBAED (запуск проверок)
-    DobbyHook((void*)(base + 0x1849CF4), (void*)hook_ACM_Start, (void**)&orig_ACM_Start);
+    // Ищем AntiCheatManager по неймспейсу
+    uint64_t acmInitOffset = methodAccess.getClass("Axlebolt.Standoff.Anitcheat", "AntiCheatManager").getMethod("FBGDAHCFGFDFCCD", 0);
+    uint64_t acmStartOffset = methodAccess.getClass("Axlebolt.Standoff.Anitcheat", "AntiCheatManager").getMethod("DFGGDBEHCEGBAED", 0);
+
+    // Ставим хуки по найденным адресам
+    DobbyHook((void*)reportOffset, (void*)hook_Report, (void**)&orig_Report);
+    DobbyHook((void*)postOffset, (void*)hook_Post, (void**)&orig_Post);
+    DobbyHook((void*)isSysOffset, (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
+    DobbyHook((void*)acmInitOffset, (void*)hook_ACM_Init, (void**)&orig_ACM_Init);
+    DobbyHook((void*)acmStartOffset, (void*)hook_ACM_Start, (void**)&orig_ACM_Start);
 }
 
 // ==========================================
 // 2. ЗАПУСК
 // ==========================================
 %ctor {
-    // Ничего не делаем при старте (чтобы не крашить загрузчик)
+    // Ничего не делаем при старте
 }
 
 %hook UnityAppController
@@ -65,7 +71,6 @@ void setup_bypass() {
     %orig;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        // Ждем 7 секунд, чтобы игра загрузилась, и ставим хуки
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(7.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             setup_bypass();
         });
