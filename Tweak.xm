@@ -2,9 +2,12 @@
 #import <mach-o/dyld.h>
 #import <mach/mach.h>
 #import <string.h>
+#import <dlfcn.h>
 #import "dobby.h"
 #import "Menu.h"
+#import "leon.h"
 
+// --- БАЙПАС АНТИЧИТА И КОРОБКА ---
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
@@ -13,7 +16,6 @@ uintptr_t get_unity_base() {
     return 0;
 }
 
-// --- КОРОБКА: СКРЫВАЕМ БИБЛИОТЕКИ ЧЕРЕЗ DOBBY ---
 static uint32_t (*orig_dyld_image_count)(void) = NULL;
 static const char* (*orig_dyld_get_image_name)(uint32_t image_index) = NULL;
 
@@ -24,12 +26,11 @@ static uint32_t hook_dyld_image_count(void) {
 static const char* hook_dyld_get_image_name(uint32_t image_index) {
     const char* name = orig_dyld_get_image_name(image_index);
     if (name && (strstr(name, "333.dylib") || strstr(name, "ElleKit") || strstr(name, "CydiaSubstrate"))) {
-        return "/usr/lib/libSystem.B.dylib"; // Подменяем на системную
+        return "/usr/lib/libSystem.B.dylib";
     }
     return name;
 }
 
-// --- БАЙПАС АНТИЧИТА ---
 static void (*orig_Install)() = NULL;
 static void (*orig_ScanImages)() = NULL;
 static void (*orig_ScanLoadCommands)() = NULL;
@@ -70,6 +71,7 @@ void setup_bypass() {
 }
 %end
 
+// --- КНОПКА С КАРТИНКОЙ ИЗ leon.h ---
 %hook UIWindow
 - (void)makeKeyAndVisible {
     %orig;
@@ -79,17 +81,17 @@ void setup_bypass() {
             UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
             button.frame = CGRectMake(20, 100, 60, 60);
             
-            // Ищем картинку везде, где только можно
-            UIImage *leonImage = [UIImage imageNamed:@"icon.png"];
-            if (!leonImage) {
-                leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
-            }
-            if (!leonImage) {
-                leonImage = [UIImage imageWithContentsOfFile:[NSString stringWithFormat:@"%@/icon.png", [[NSBundle mainBundle] bundlePath]]];
+            UIImage *leonImage = nil;
+            
+            // Берем код из файла leon.h и делаем из него картинку
+            NSData *data = [[NSData alloc] initWithBase64EncodedString:LEON_BASE64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+            if (data) {
+                leonImage = [UIImage imageWithData:data];
             }
             
-            if (leonImage) [button setImage:leonImage forState:UIControlStateNormal];
-            else {
+            if (leonImage) {
+                [button setImage:leonImage forState:UIControlStateNormal];
+            } else {
                 [button setTitle:@"L" forState:UIControlStateNormal];
                 button.backgroundColor = [UIColor purpleColor];
             }
