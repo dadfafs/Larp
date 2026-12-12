@@ -31,9 +31,7 @@ static Menu *sharedMenu = nil;
     sharedMenu.view.hidden = !isMenuOpen;
 }
 
-void setupMenu() {
-    // Просто пустая функция, так как мы вызываем меню по кнопке
-}
+void setupMenu() {}
 
 - (instancetype)init {
     self = [super init];
@@ -60,7 +58,7 @@ void setupMenu() {
     mtkView.delegate = self;
     mtkView.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mtkView.backgroundColor = [UIColor clearColor];
-    mtkView.userInteractionEnabled = YES; // Важно для кликов!
+    mtkView.userInteractionEnabled = YES; 
 }
 
 - (void)drawInMTKView:(MTKView *)view {
@@ -95,7 +93,8 @@ void setupMenu() {
         // --- ОКНО МЕНЮ ---
         if (isMenuOpen) {
             ImGui::SetNextWindowSize(ImVec2(250, 150), ImGuiCond_FirstUseEver);
-            ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoCollapse);
+            // Убираем заголовок, иконки и рамки изменения размера
+            ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
             
             ImGui::TextColored(purple, "Standoff 2 Private");
             ImGui::Separator();
@@ -128,7 +127,6 @@ void setupMenu() {
 
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { }
 
-// --- ОБРАБОТКА НАЖАТИЙ ---
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     UITouch *touch = touches.anyObject;
     ImGuiIO& io = ImGui::GetIO();
