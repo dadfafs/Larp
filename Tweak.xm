@@ -84,7 +84,7 @@ static const struct mach_header* (*orig_dyld_get_image_header)(uint32_t) = NULL;
 static const struct mach_header* hook_dyld_get_image_header(uint32_t idx) {
     const char* name = orig_dyld_get_image_name(idx);
     if (name && (strstr(name, "333") || strstr(name, "ElleKit") || strstr(name, "Cydia") || strstr(name, "Substrate"))) {
-        return orig_dyld_get_image_header(0); // Хедер libSystem
+        return orig_dyld_get_image_header(0); 
     }
     return orig_dyld_get_image_header(idx);
 }
@@ -173,10 +173,10 @@ static void hook_Verdict() { }
 static dispatch_once_t onceToken;
 void setup_bypass() {
     dispatch_once(&onceToken, ^{
-        // Строки
-        DobbyHook((void*)strstr, (void*)hook_strstr, (void**)&orig_strstr);
-        DobbyHook((void*)strcmp, (void*)hook_strcmp, (void**)&orig_strcmp);
-        DobbyHook((void*)strcasecmp, (void*)hook_strcasecmp, (void**)&orig_strcasecmp);
+        // Строки (с правильным приведением типов)
+        DobbyHook((void*)(char* (*)(const char*, const char*))strstr, (void*)hook_strstr, (void**)&orig_strstr);
+        DobbyHook((void*)(int (*)(const char*, const char*))strcmp, (void*)hook_strcmp, (void**)&orig_strcmp);
+        DobbyHook((void*)(int (*)(const char*, const char*))strcasecmp, (void*)hook_strcasecmp, (void**)&orig_strcasecmp);
         
         // Obj-C Строки
         Method m0 = class_getInstanceMethod([NSString class], @selector(containsString:));
