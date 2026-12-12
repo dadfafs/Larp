@@ -44,5 +44,3 @@
     [pan setTranslation:CGPointZero inView:view.superview];
 }
 %end
-
-%end
