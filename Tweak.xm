@@ -11,8 +11,8 @@
 #import "Menu.h"
 #import "leon.h"
 
-// Ручное объявление ptrace (нет заголовка)
-extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
+// ИСПРАВЛЕНО: добавлен extern "C" для правильной линковки
+extern "C" int ptrace(int request, pid_t pid, caddr_t addr, int data);
 
 // ==========================================
 // 1. БАЗА UNITY
@@ -173,25 +173,21 @@ static void hook_Verdict() { }
 static dispatch_once_t onceToken;
 void setup_bypass() {
     dispatch_once(&onceToken, ^{
-        // Строки (с правильным приведением типов)
         DobbyHook((void*)(char* (*)(const char*, const char*))strstr, (void*)hook_strstr, (void**)&orig_strstr);
         DobbyHook((void*)(int (*)(const char*, const char*))strcmp, (void*)hook_strcmp, (void**)&orig_strcmp);
         DobbyHook((void*)(int (*)(const char*, const char*))strcasecmp, (void*)hook_strcasecmp, (void**)&orig_strcasecmp);
         
-        // Obj-C Строки
         Method m0 = class_getInstanceMethod([NSString class], @selector(containsString:));
         if (m0) DobbyHook((void*)method_getImplementation(m0), (void*)hook_containsString, (void**)&orig_containsString);
         Method m1 = class_getInstanceMethod([NSString class], @selector(isEqualToString:));
         if (m1) DobbyHook((void*)method_getImplementation(m1), (void*)hook_isEqualToString, (void**)&orig_isEqualToString);
 
-        // Dyld
         void *h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
         if (h) {
             DobbyHook(dlsym(h, "_dyld_get_image_name"), (void*)hook_dyld_get_image_name, (void**)&orig_dyld_get_image_name);
             DobbyHook(dlsym(h, "_dyld_get_image_header"), (void*)hook_dyld_get_image_header, (void**)&orig_dyld_get_image_header);
         }
 
-        // Файлы
         Method m2 = class_getInstanceMethod([NSFileManager class], @selector(fileExistsAtPath:));
         if (m2) DobbyHook((void*)method_getImplementation(m2), (void*)hook_fileExistsAtPath, (void**)&orig_fileExistsAtPath);
         Method m3 = class_getInstanceMethod([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:));
@@ -199,17 +195,14 @@ void setup_bypass() {
         Method m4 = class_getInstanceMethod([NSData class], @selector(dataWithContentsOfFile:));
         if (m4) DobbyHook((void*)method_getImplementation(m4), (void*)hook_dataWithContentsOfFile, (void**)&orig_dataWithContentsOfFile);
 
-        // Сеть
         Method m5 = class_getInstanceMethod([NSURLSession class], @selector(dataTaskWithRequest:completionHandler:));
         if (m5) DobbyHook((void*)method_getImplementation(m5), (void*)hook_dataTask, (void**)&orig_dataTask);
 
-        // Отладка
         DobbyHook((void*)sysctl, (void*)hook_sysctl, (void**)&orig_sysctl);
         DobbyHook((void*)ptrace, (void*)hook_ptrace, (void**)&orig_ptrace);
         DobbyHook((void*)getppid, (void*)hook_getppid, (void**)&orig_getppid);
         DobbyHook((void*)getenv, (void*)hook_getenv, (void**)&orig_getenv);
 
-        // Античит
         uintptr_t base = get_unity_base();
         if (base) {
             DobbyHook((void*)(base + 0x184B8E8), (void*)hook_Install, (void**)&orig_Install);
