@@ -13,7 +13,12 @@
             UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
             button.frame = CGRectMake(20, 100, 60, 60);
             
+            // Ищем картинку сначала в бандле игры, а потом в системной папке Theos
             UIImage *leonImage = [UIImage imageNamed:@"icon.png"];
+            if (!leonImage) {
+                leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
+            }
+            
             if (leonImage) {
                 [button setImage:leonImage forState:UIControlStateNormal];
             } else {
@@ -26,8 +31,9 @@
             
             [button addTarget:[Menu class] action:@selector(showMenu:) forControlEvents:UIControlEventTouchUpInside];
             
-            // ИСПРАВЛЕНО: self - это само окно UIWindow
             [self addSubview:button];
+            // Держим кнопку поверх всего
+            [self bringSubviewToFront:button];
         });
     });
 }
@@ -38,6 +44,7 @@
     CGPoint translation = [pan translationInView:view.superview];
     view.center = CGPointMake(view.center.x + translation.x, view.center.y + translation.y);
     [pan setTranslation:CGPointZero inView:view.superview];
+    [view.superview bringSubviewToFront:view]; // При перетаскивании кнопка тоже остается сверху
 }
 
 %end
