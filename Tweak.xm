@@ -1,71 +1,95 @@
 #import <UIKit/UIKit.h>
-#import <substrate.h>
 #import <mach-o/dyld.h>
+#import <mach/mach.h>
+#import <dlfcn.h>
 #import "Menu.h"
 
-// Получаем базовый адрес движка игры
-uintptr_t get_unity_base() {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, "UnityFramework")) {
-            return _dyld_get_image_vmaddr_slide(i);
+// ==========================================
+// 1. КОРОБКА: СКРЫВАЕМ НАШ DYLIB ОТ АНТИЧИТА
+// ==========================================
+
+// Оригинальные функции, которые мы перехватим
+static uint32_t (*orig_dyld_image_count)(void) = NULL;
+static const char* (*orig_dyld_get_image_name)(uint32_t image_index) = NULL;
+
+// Наши "врущие" функции
+static uint32_t hook_dyld_image_count(void) {
+    // Говорим античиту, что загружено на 1 библиотеку меньше (прячем наш dylib)
+    uint32_t count = orig_dyld_image_count();
+    return count > 0 ? count - 1 : 0; 
+}
+
+static const char* hook_dyld_get_image_name(uint32_t image_index) {
+    const char* name = orig_dyld_get_image_name(image_index);
+    if (name) {
+        // Если античит пытается прочитать имя нашего dylib или сабстрата - подменяем на системную библиотеку
+        if (strstr(name, "333.dylib") || strstr(name, "CydiaSubstrate")) {
+            return "/usr/lib/libSystem.B.dylib"; 
         }
     }
-    return 0;
+    return name;
 }
 
-// --- ХУКИ АНТИЧИТА (SRIosAc) ---
-
-// 1. Отключаем сканер файлов
-static void (*orig_ScanLoadCommands)() = NULL;
-static void hook_ScanLoadCommands() { /* Ничего не делаем */ }
-
-// 2. Отключаем сканер картинок
-static void (*orig_ScanImages)() = NULL;
-static void hook_ScanImages() { /* Ничего не делаем */ }
-
-// 3. Говорим, что все файлы системные
-static bool (*orig_IsSystemDylib)(void*) = NULL;
-static bool hook_IsSystemDylib(void* str) { return true; }
-
-// 4. Отключаем создание отчета
-static void (*orig_Report)(void*, void*, void*) = NULL;
-static void hook_Report(void* self, void* type, void* detail) { /* Ничего не делаем */ }
-
-// 5. Отключаем отправку на сервер (Post)
-static void (*orig_Post)(void*, void*) = NULL;
-static void hook_Post(void* self, void* type, void* detail) { /* Ничего не делаем */ }
-
-// 6. Убиваем фоновый таймер античита (Runner.Update)
-static void (*orig_Update)(void*) = NULL;
-static void hook_Update(void* self) { /* Таймер не тикает, сканер не запускается */ }
-
-void bypass_anticheat() {
-    uintptr_t base = get_unity_base();
-    if (!base) return;
-
-    // Хукаем все методы класса SRIosAc
-    MSHookFunction((void*)(base + 0x184C970), (void*)hook_ScanLoadCommands, (void**)&orig_ScanLoadCommands);
-    MSHookFunction((void*)(base + 0x184BDDC), (void*)hook_ScanImages, (void**)&orig_ScanImages);
-    MSHookFunction((void*)(base + 0x184CD40), (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
-    MSHookFunction((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
-    MSHookFunction((void*)(base + 0x184DD74), (void*)hook_Post, (void**)&orig_Post);
-    
-    // Убиваем таймер обновления (Runner.Update)
-    MSHookFunction((void*)(base + 0x184ED1C), (void*)hook_Update, (void**)&orig_Update);
+// Функция для подмены адресов (без Substrate, чисто через память)
+void hook_dyld() {
+    void *handle = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+    if (handle) {
+        void *count_addr = dlsym(handle, "_dyld_image_count");
+        void *name_addr = dlsym(handle, "_dyld_get_image_name");
+        
+        if (count_addr) {
+            vm_protect(mach_task_self(), (mach_vm_address_t)count_addr, sizeof(void*), false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            vm_write(mach_task_self(), (mach_vm_address_t)count_addr, (vm_offset_t)&hook_dyld_image_count, sizeof(void*));
+            vm_protect(mach_task_self(), (mach_vm_address_t)count_addr, sizeof(void*), false, VM_PROT_READ | VM_PROT_EXECUTE);
+        }
+        if (name_addr) {
+            vm_protect(mach_task_self(), (mach_vm_address_t)name_addr, sizeof(void*), false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            vm_write(mach_task_self(), (mach_vm_address_t)name_addr, (vm_offset_t)&hook_dyld_get_image_name, sizeof(void*));
+            vm_protect(mach_task_self(), (mach_vm_address_t)name_addr, sizeof(void*), false, VM_PROT_READ | VM_PROT_EXECUTE);
+        }
+    }
 }
 
-%hook UnityAppController
-- (void)applicationDidBecomeActive:(UIApplication *)application {
-    %orig;
-    // Ждем 2 секунды, чтобы движок загрузился, и ставим хуки
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        bypass_anticheat();
-    });
-}
-%end
+// ==========================================
+// 2. МГНОВЕННЫЙ ПАТЧ АНТИЧИТА
+// ==========================================
 
-// --- КНОПКА ЛЕОНА ---
+void patch_anticheat_now(const struct mach_header* mh, intptr_t vmaddr_slide) {
+    Dl_info info;
+    if (dladdr(mh, &info) && strstr(info.dli_fname, "UnityFramework")) {
+        uintptr_t baseAddr = (uintptr_t)mh;
+        mach_port_t port = mach_task_self();
+        unsigned int ret = 0xD65F03C0; // Инструкция RET (возврат)
+
+        // Патчим все методы античита SRIosAc
+        uintptr_t offsets[] = {
+            0x184B8E8, // Install
+            0x184C970, // ScanLoadCommands
+            0x184C2C0, // Report
+            0x184DD74, // Post
+            0x184BDDC, // ScanImages
+            0x184E01C  // Verdict
+        };
+
+        for (int i = 0; i < 6; i++) {
+            uintptr_t addr = baseAddr + offsets[i];
+            vm_protect(port, (mach_vm_address_t)addr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+            vm_write(port, (mach_vm_address_t)addr, (vm_offset_t)&ret, 4);
+            vm_protect(port, (mach_vm_address_t)addr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
+        }
+    }
+}
+
+// Запускаем коробку и патч при старте
+%ctor {
+    hook_dyld();
+    _dyld_register_func_for_add_image(patch_anticheat_now);
+}
+
+// ==========================================
+// 3. ПЛАВАЮЩАЯ КНОПКА (ЛЕОН)
+// ==========================================
+
 %hook UIWindow
 - (void)makeKeyAndVisible {
     %orig;
@@ -81,6 +105,7 @@ void bypass_anticheat() {
             NSString *path1 = [bundlePath stringByAppendingPathComponent:@"icon.png"];
             leonImage = [UIImage imageWithContentsOfFile:path1];
             if (!leonImage) leonImage = [UIImage imageNamed:@"icon.png"];
+            if (!leonImage) leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
             
             if (leonImage) {
                 [button setImage:leonImage forState:UIControlStateNormal];
@@ -88,6 +113,9 @@ void bypass_anticheat() {
                 [button setTitle:@"L" forState:UIControlStateNormal];
                 button.backgroundColor = [UIColor purpleColor];
             }
+            
+            button.layer.cornerRadius = 30;
+            button.clipsToBounds = YES;
             
             UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
             [button addGestureRecognizer:pan];
@@ -105,6 +133,7 @@ void bypass_anticheat() {
     CGPoint translation = [pan translationInView:view.superview];
     CGPoint newCenter = CGPointMake(view.center.x + translation.x, view.center.y + translation.y);
     
+    // Барьер экрана
     CGFloat halfW = view.bounds.size.width / 2;
     CGFloat halfH = view.bounds.size.height / 2;
     newCenter.x = MAX(halfW, MIN(view.superview.bounds.size.width - halfW, newCenter.x));
