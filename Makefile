@@ -20,6 +20,6 @@ TWEAK_NAME = 333
 333_LDFLAGS = -framework UIKit -framework Foundation -framework CoreGraphics -framework Metal -framework MetalKit
 
 # Подключаем картинку Леона
-333_RESOURCE_FILES = icon.png
+333_RESOURCE_FILES = icon.png Baloo2-Bold.ttf
 
 include $(THEOS_MAKE_PATH)/tweak.mk
