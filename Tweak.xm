@@ -8,11 +8,10 @@
 #import "Menu.h"
 #import "leon.h"
 
+// ==========================================
+// 1. ТИПЫ И ПЕРЕМЕННЫЕ (СНАЧАЛА ТИП!)
+// ==========================================
 #define LOG(fmt, ...) NSLog(@"[333] " fmt, ##__VA_ARGS__)
-
-static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
-static BOOL g_BypassInitialized = NO;
-static BypassStatus g_LastStatus = BypassStatus_OK;
 
 typedef enum {
     BypassStatus_OK = 0,
@@ -21,6 +20,10 @@ typedef enum {
     BypassStatus_InvalidAddress,
     BypassStatus_AlreadyInitialized
 } BypassStatus;
+
+static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
+static BOOL g_BypassInitialized = NO;
+static BypassStatus g_LastStatus = BypassStatus_OK;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -32,6 +35,9 @@ void log_status(BypassStatus status) {
     }
 }
 
+// ==========================================
+// 2. ПОИСК БАЗЫ UNITY
+// ==========================================
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
@@ -49,7 +55,7 @@ uintptr_t get_unity_base() {
 }
 
 // ==========================================
-// ЗАГЛУШКИ
+// 3. ЗАГЛУШКИ
 // ==========================================
 static void (*orig_RunOff)(void*) = NULL;
 static void (*orig_WatcherCreate)() = NULL;
@@ -66,7 +72,7 @@ static void hook_Report(void* s, void* t, void* d) { }
 static void hook_Post(void* s, void* t, void* d) { }
 
 // ==========================================
-// БЕЗОПАСНЫЙ ХУК
+// 4. БЕЗОПАСНЫЙ ХУК
 // ==========================================
 bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
     if (!base || !offset) { LOG(@"Hook %s: invalid base/offset", name); return false; }
@@ -78,7 +84,7 @@ bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replace
 }
 
 // ==========================================
-// ИНИЦИАЛИЗАЦИЯ
+// 5. ИНИЦИАЛИЗАЦИЯ
 // ==========================================
 BypassStatus setup_bypass() {
     pthread_mutex_lock(&g_StateMutex);
@@ -87,14 +93,10 @@ BypassStatus setup_bypass() {
     if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
 
     bool allOk = true;
-    // Отключаем файловый вотчер (самое раннее)
     if (!safe_hook("FilesWatcher.Create", base, 0x184AF98, (void*)hook_WatcherCreate, (void**)&orig_WatcherCreate)) allOk = false;
-    // Отключаем оригинальный античит
     if (!safe_hook("ACM.Init", base, 0x1849068, (void*)hook_ACM_Init, (void**)&orig_ACM_Init)) allOk = false;
     if (!safe_hook("ACM.Start", base, 0x1849CF4, (void*)hook_ACM_Start, (void**)&orig_ACM_Start)) allOk = false;
-    // Отключаем iOS-сканеры
     if (!safe_hook("SRIosAc.RunOff", base, 0x184BC2C, (void*)hook_RunOff, (void**)&orig_RunOff)) allOk = false;
-    // Блокируем отправку
     if (!safe_hook("SRIosAc.Report", base, 0x184C2C0, (void*)hook_Report, (void**)&orig_Report)) allOk = false;
     if (!safe_hook("SRIosAc.Post", base, 0x184DD74, (void*)hook_Post, (void**)&orig_Post)) allOk = false;
 
@@ -106,7 +108,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА
+// 6. КНОПКА ЛЕОНА
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
@@ -165,7 +167,7 @@ BypassStatus setup_bypass() {
 @end
 
 // ==========================================
-// ЗАПУСК
+// 7. ЗАПУСК
 // ==========================================
 %ctor { }
 
