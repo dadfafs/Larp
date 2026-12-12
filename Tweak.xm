@@ -1,49 +1,21 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
-#import <CoreFoundation/CoreFoundation.h>
-#import <Security/Security.h>
-#import <CommonCrypto/CommonCrypto.h>
-#import <Metal/Metal.h>
-#import <MetalKit/MetalKit.h>
 #import <mach-o/dyld.h>
-#import <mach/mach.h>
-#import <mach-o/nlist.h>
 #import <string.h>
 #import <dlfcn.h>
-#import <sys/stat.h>
+#import <strings.h>
 #import <sys/sysctl.h>
-#import <sys/socket.h>
-#import <sys/ioctl.h>
-#import <netdb.h>
 #import <unistd.h>
-#import <dirent.h>
 #import <objc/runtime.h>
-#import <objc/message.h>
-#import <signal.h>
 #import "dobby.h"
 #import "Menu.h"
 #import "leon.h"
 
-// ==========================================
-// 1. МАКСИМАЛЬНАЯ ОБФУСКАЦИЯ (Rolling XOR)
-// ==========================================
-static char* xor_decrypt(const unsigned char* data, int len, unsigned char key) {
-    char* out = (char*)malloc(len + 1);
-    if (!out) return NULL;
-    for (int i = 0; i < len; i++) out[i] = data[i] ^ (key + i);
-    out[len] = '\0';
-    return out;
-}
-
-static char* get_333() { unsigned char d[] = {0x73, 0x73, 0x73, 0x1e, 0x65, 0x7a, 0x65, 0x6f, 0x61}; return xor_decrypt(d, 9, 0x01); } 
-static char* get_elle() { unsigned char d[] = {0x6d, 0x6d, 0x67, 0x6a, 0x6f, 0x6d, 0x78}; return xor_decrypt(d, 7, 0x01); }
-static char* get_cydia() { unsigned char d[] = {0x62, 0x6a, 0x61, 0x6a, 0x62}; return xor_decrypt(d, 5, 0x01); }
-static char* get_substrate() { unsigned char d[] = {0x52, 0x7d, 0x67, 0x6c, 0x7b, 0x0d, 0x74, 0x65, 0x70, 0x6e, 0x6a, 0x67, 0x78, 0x6f, 0x6f}; return xor_decrypt(d, 15, 0x3E); }
-static char* get_standrise() { unsigned char d[] = {0x72, 0x76, 0x62, 0x6d, 0x65, 0x74, 0x6b, 0x72, 0x6c, 0x0d, 0x64, 0x64}; return xor_decrypt(d, 12, 0x07); }
-static char* get_syslib() { unsigned char d[] = {0x0e, 0x74, 0x72, 0x71, 0x0d, 0x6d, 0x67, 0x70, 0x0d, 0x6d, 0x67, 0x70, 0x32, 0x75, 0x72, 0x78, 0x78, 0x6e, 0x6e, 0x1e, 0x65, 0x75, 0x6d, 0x67, 0x64, 0x1e, 0x70, 0x75, 0x6d}; return xor_decrypt(d, 30, 0x1C); }
+// Ручное объявление ptrace (нет заголовка)
+extern int ptrace(int request, pid_t pid, caddr_t addr, int data);
 
 // ==========================================
-// 2. БАЗА UNITY И СИСТЕМНЫЕ УТИЛИТЫ
+// 1. БАЗА UNITY
 // ==========================================
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
@@ -53,72 +25,76 @@ uintptr_t get_unity_base() {
     return 0;
 }
 
-bool is_bad_path(const char* path) {
-    if (!path) return false;
-    char* w1 = get_333(); char* w2 = get_elle(); char* w3 = get_cydia(); char* w4 = get_substrate();
-    bool bad = (w1 && strstr(path, w1)) || (w2 && strstr(path, w2)) || (w3 && strstr(path, w3)) || (w4 && strstr(path, w4));
-    if(w1)free(w1); if(w2)free(w2); if(w3)free(w3); if(w4)free(w4);
-    return bad;
+// ==========================================
+// 2. ХУКИ СТРОК (C)
+// ==========================================
+static char* (*orig_strstr)(const char*, const char*) = NULL;
+static char* hook_strstr(const char* hay, const char* needle) {
+    if (!hay || !needle) return orig_strstr(hay, needle);
+    if (strstr(needle, "333") || strstr(needle, "ElleKit") || strstr(needle, "Cydia") || strstr(needle, "Substrate")) return NULL;
+    return orig_strstr(hay, needle);
+}
+
+static int (*orig_strcmp)(const char*, const char*) = NULL;
+static int hook_strcmp(const char* s1, const char* s2) {
+    if (!s1 || !s2) return orig_strcmp(s1, s2);
+    if (strstr(s2, "333") || strstr(s2, "ElleKit") || strstr(s2, "Cydia") || strstr(s2, "Substrate")) return 1;
+    return orig_strcmp(s1, s2);
+}
+
+static int (*orig_strcasecmp)(const char*, const char*) = NULL;
+static int hook_strcasecmp(const char* s1, const char* s2) {
+    if (!s1 || !s2) return orig_strcasecmp(s1, s2);
+    if (strcasestr(s2, "333") || strcasestr(s2, "ElleKit") || strcasestr(s2, "Cydia") || strcasestr(s2, "Substrate")) return 1;
+    return orig_strcasecmp(s1, s2);
 }
 
 // ==========================================
-// 3. ХУКИ ДИНАМИЧЕСКОГО ЗАГРУЗЧИКА (DYLD)
+// 3. ХУКИ СТРОК (OBJ-C)
 // ==========================================
-static uint32_t (*orig_dyld_image_count)(void) = NULL;
+static BOOL (*orig_containsString)(id, SEL, NSString*) = NULL;
+static BOOL hook_containsString(id s, SEL c, NSString* arg) {
+    NSString* selfStr = (NSString*)s;
+    if ([selfStr containsString:@"333"] || [selfStr containsString:@"ElleKit"] || [selfStr containsString:@"Cydia"] || [selfStr containsString:@"Substrate"]) return NO;
+    if ([arg containsString:@"333"] || [arg containsString:@"ElleKit"] || [arg containsString:@"Cydia"] || [arg containsString:@"Substrate"]) return NO;
+    return orig_containsString(s, c, arg);
+}
+
+static BOOL (*orig_isEqualToString)(id, SEL, NSString*) = NULL;
+static BOOL hook_isEqualToString(id s, SEL c, NSString* arg) {
+    NSString* selfStr = (NSString*)s;
+    if ([selfStr containsString:@"333"] || [selfStr containsString:@"ElleKit"] || [selfStr containsString:@"Cydia"] || [selfStr containsString:@"Substrate"]) return NO;
+    if ([arg containsString:@"333"] || [arg containsString:@"ElleKit"] || [arg containsString:@"Cydia"] || [arg containsString:@"Substrate"]) return NO;
+    return orig_isEqualToString(s, c, arg);
+}
+
+// ==========================================
+// 4. ХУКИ DYLD (ЗАГОЛОВКИ)
+// ==========================================
 static const char* (*orig_dyld_get_image_name)(uint32_t) = NULL;
-static const struct mach_header* (*orig_dyld_get_image_header)(uint32_t) = NULL;
-static intptr_t (*orig_dyld_get_image_vmaddr_slide)(uint32_t) = NULL;
-static int (*orig_dladdr)(const void*, Dl_info*) = NULL;
-
-static uint32_t hook_dyld_image_count(void) {
-    uint32_t c = orig_dyld_image_count();
-    return c > 0 ? c - 1 : 0;
-}
 static const char* hook_dyld_get_image_name(uint32_t idx) {
-    const char* n = orig_dyld_get_image_name(idx);
-    if (is_bad_path(n)) return get_syslib();
-    return n;
+    const char* name = orig_dyld_get_image_name(idx);
+    if (name && (strstr(name, "333") || strstr(name, "ElleKit") || strstr(name, "Cydia") || strstr(name, "Substrate"))) {
+        return "/usr/lib/libSystem.B.dylib";
+    }
+    return name;
 }
+
+static const struct mach_header* (*orig_dyld_get_image_header)(uint32_t) = NULL;
 static const struct mach_header* hook_dyld_get_image_header(uint32_t idx) {
-    const char* n = orig_dyld_get_image_name(idx);
-    if (is_bad_path(n)) return orig_dyld_get_image_header(0);
+    const char* name = orig_dyld_get_image_name(idx);
+    if (name && (strstr(name, "333") || strstr(name, "ElleKit") || strstr(name, "Cydia") || strstr(name, "Substrate"))) {
+        return orig_dyld_get_image_header(0); // Хедер libSystem
+    }
     return orig_dyld_get_image_header(idx);
 }
-static intptr_t hook_dyld_get_image_vmaddr_slide(uint32_t idx) {
-    return orig_dyld_get_image_vmaddr_slide(idx);
-}
-static int hook_dladdr(const void* addr, Dl_info* info) {
-    int res = orig_dladdr(addr, info);
-    if (res && info && is_bad_path(info->dli_fname)) {
-        info->dli_fname = get_syslib();
-    }
-    return res;
-}
 
 // ==========================================
-// 4. ФАЙЛОВАЯ СИСТЕМА (C ФУНКЦИИ)
-// ==========================================
-static int (*orig_stat)(const char*, struct stat*) = NULL;
-static int hook_stat(const char* p, struct stat* b) { if (is_bad_path(p)) return -1; return orig_stat(p, b); }
-
-static int (*orig_access)(const char*, int) = NULL;
-static int hook_access(const char* p, int m) { if (is_bad_path(p)) return -1; return orig_access(p, m); }
-
-static int (*orig_open)(const char*, int, ...) = NULL;
-static int hook_open(const char* p, int o, ...) { if (is_bad_path(p)) return -1; return orig_open(p, o); }
-
-static FILE* (*orig_fopen)(const char*, const char*) = NULL;
-static FILE* hook_fopen(const char* p, const char* m) { if (is_bad_path(p)) return NULL; return orig_fopen(p, m); }
-
-static DIR* (*orig_opendir)(const char*) = NULL;
-static DIR* hook_opendir(const char* p) { if (is_bad_path(p)) return NULL; return orig_opendir(p); }
-
-// ==========================================
-// 5. ФАЙЛОВАЯ СИСТЕМА (OBJ-C)
+// 5. ФАЙЛЫ (OBJ-C)
 // ==========================================
 static BOOL (*orig_fileExistsAtPath)(id, SEL, NSString*) = NULL;
 static BOOL hook_fileExistsAtPath(id s, SEL c, NSString* p) {
-    if (is_bad_path([p UTF8String])) return NO;
+    if (p && ([p containsString:@"333"] || [p containsString:@"ElleKit"] || [p containsString:@"Cydia"] || [p containsString:@"Substrate"])) return NO;
     return orig_fileExistsAtPath(s, c, p);
 }
 
@@ -128,26 +104,24 @@ static NSArray* hook_contentsOfDirectory(id s, SEL c, NSString* p, NSError** e) 
     if (!orig) return orig;
     NSMutableArray* filtered = [NSMutableArray array];
     for (NSString* item in orig) {
-        if (!is_bad_path([item UTF8String])) [filtered addObject:item];
+        if (!([item containsString:@"333"] || [item containsString:@"ElleKit"] || [item containsString:@"Cydia"] || [item containsString:@"Substrate"])) [filtered addObject:item];
     }
     return filtered;
 }
 
 static NSData* (*orig_dataWithContentsOfFile)(id, SEL, NSString*) = NULL;
 static NSData* hook_dataWithContentsOfFile(id s, SEL c, NSString* p) {
-    if (is_bad_path([p UTF8String])) return nil;
+    if (p && ([p containsString:@"333"] || [p containsString:@"ElleKit"] || [p containsString:@"Cydia"] || [p containsString:@"Substrate"])) return nil;
     return orig_dataWithContentsOfFile(s, c, p);
 }
 
 // ==========================================
-// 6. СЕТЬ (ПОЛНАЯ ИЗОЛЯЦИЯ)
+// 6. СЕТЬ
 // ==========================================
 static id (*orig_dataTask)(id, SEL, NSURLRequest*, void (^)(NSData*, NSURLResponse*, NSError*)) = NULL;
 static id hook_dataTask(id s, SEL c, NSURLRequest* r, void (^comp)(NSData*, NSURLResponse*, NSError*)) {
     NSString* url = [[r URL] absoluteString];
-    char* bad = get_standrise();
-    if (url && [url containsString:[NSString stringWithUTF8String:bad]]) { free(bad); return nil; }
-    if(bad) free(bad);
+    if (url && ([url containsString:@"standrise.cc"] || [url containsString:@"/api/ios/ac"])) return nil;
     return orig_dataTask(s, c, r, comp);
 }
 
@@ -164,6 +138,9 @@ static int hook_sysctl(int* name, u_int namelen, void* info, size_t* size, void*
     return orig_sysctl(name, namelen, info, size, n, ns);
 }
 
+static int (*orig_ptrace)(int, pid_t, caddr_t, int) = NULL;
+static int hook_ptrace(int r, pid_t p, caddr_t a, int d) { return 0; }
+
 static pid_t (*orig_getppid)(void) = NULL;
 static pid_t hook_getppid(void) { return 1; }
 
@@ -174,112 +151,74 @@ static char* hook_getenv(const char* n) {
 }
 
 // ==========================================
-// 8. ЗАЩИТА ОТ ПРОВЕРКИ МОДИФИКАЦИИ КОДА
-// ==========================================
-static unsigned char* (*orig_CC_MD5)(const void*, CC_LONG, unsigned char*) = NULL;
-static unsigned char* hook_CC_MD5(const void* d, CC_LONG l, unsigned char* md) {
-    unsigned char fake[16] = {0};
-    memcpy(md, fake, 16);
-    return md;
-}
-
-static unsigned char* (*orig_CC_SHA256)(const void*, CC_LONG, unsigned char*) = NULL;
-static unsigned char* hook_CC_SHA256(const void* d, CC_LONG l, unsigned char* md) {
-    unsigned char fake[32] = {0};
-    memcpy(md, fake, 32);
-    return md;
-}
-
-// ==========================================
-// 9. ТОТАЛЬНОЕ УНИЧТОЖЕНИЕ SRIOSAC
+// 8. АНТИЧИТ (SRIOSAC)
 // ==========================================
 static void (*orig_Install)() = NULL;
-static void (*orig_ScanImages)() = NULL;
 static void (*orig_ScanLoadCommands)() = NULL;
 static void (*orig_Report)(void*, void*, void*) = NULL;
 static void (*orig_Post)(void*, void*, void*) = NULL;
-static void (*orig_ScanFridaPort)() = NULL;
-static void (*orig_ScanJailbreak)() = NULL;
-static void (*orig_ScanBundle)() = NULL;
-static void (*orig_ScanFrameworkText)() = NULL;
 static bool (*orig_IsSystemDylib)(void*) = NULL;
-static bool (*orig_IsSystemPath)(void*) = NULL;
-static void (*orig_RunnerUpdate)(void*) = NULL;
 static void (*orig_Verdict)() = NULL;
 
 static void hook_Install() { }
-static void hook_ScanImages() { }
 static void hook_ScanLoadCommands() { }
 static void hook_Report(void* s, void* t, void* d) { }
 static void hook_Post(void* s, void* t, void* d) { }
-static void hook_ScanFridaPort() { }
-static void hook_ScanJailbreak() { }
-static void hook_ScanBundle() { }
-static void hook_ScanFrameworkText() { }
 static bool hook_IsSystemDylib(void* s) { return true; }
-static bool hook_IsSystemPath(void* s) { return true; }
-static void hook_RunnerUpdate(void* s) { }
 static void hook_Verdict() { }
 
 // ==========================================
-// 10. ИНИЦИАЛИЗАЦИЯ
+// 9. ИНИЦИАЛИЗАЦИЯ
 // ==========================================
 static dispatch_once_t onceToken;
 void setup_bypass() {
     dispatch_once(&onceToken, ^{
-        // 1. Коробка Dyld
-        void* h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+        // Строки
+        DobbyHook((void*)strstr, (void*)hook_strstr, (void**)&orig_strstr);
+        DobbyHook((void*)strcmp, (void*)hook_strcmp, (void**)&orig_strcmp);
+        DobbyHook((void*)strcasecmp, (void*)hook_strcasecmp, (void**)&orig_strcasecmp);
+        
+        // Obj-C Строки
+        Method m0 = class_getInstanceMethod([NSString class], @selector(containsString:));
+        if (m0) DobbyHook((void*)method_getImplementation(m0), (void*)hook_containsString, (void**)&orig_containsString);
+        Method m1 = class_getInstanceMethod([NSString class], @selector(isEqualToString:));
+        if (m1) DobbyHook((void*)method_getImplementation(m1), (void*)hook_isEqualToString, (void**)&orig_isEqualToString);
+
+        // Dyld
+        void *h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
         if (h) {
-            DobbyHook(dlsym(h, "_dyld_image_count"), (void*)hook_dyld_image_count, (void**)&orig_dyld_image_count);
             DobbyHook(dlsym(h, "_dyld_get_image_name"), (void*)hook_dyld_get_image_name, (void**)&orig_dyld_get_image_name);
             DobbyHook(dlsym(h, "_dyld_get_image_header"), (void*)hook_dyld_get_image_header, (void**)&orig_dyld_get_image_header);
-            DobbyHook(dlsym(h, "_dyld_get_image_vmaddr_slide"), (void*)hook_dyld_get_image_vmaddr_slide, (void**)&orig_dyld_get_image_vmaddr_slide);
-            DobbyHook(dlsym(h, "dladdr"), (void*)hook_dladdr, (void**)&orig_dladdr);
         }
-        
-        // 2. Файлы
-        DobbyHook((void*)stat, (void*)hook_stat, (void**)&orig_stat);
-        DobbyHook((void*)access, (void*)hook_access, (void**)&orig_access);
-        DobbyHook((void*)open, (void*)hook_open, (void**)&orig_open);
-        DobbyHook((void*)fopen, (void*)hook_fopen, (void**)&orig_fopen);
-        DobbyHook((void*)opendir, (void*)hook_opendir, (void**)&orig_opendir);
-        
-        // 3. Obj-C Файлы
-        Method m1 = class_getInstanceMethod([NSFileManager class], @selector(fileExistsAtPath:));
-        if(m1) DobbyHook((void*)method_getImplementation(m1), (void*)hook_fileExistsAtPath, (void**)&orig_fileExistsAtPath);
-        Method m2 = class_getInstanceMethod([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:));
-        if(m2) DobbyHook((void*)method_getImplementation(m2), (void*)hook_contentsOfDirectory, (void**)&orig_contentsOfDirectory);
-        Method m3 = class_getInstanceMethod([NSData class], @selector(dataWithContentsOfFile:));
-        if(m3) DobbyHook((void*)method_getImplementation(m3), (void*)hook_dataWithContentsOfFile, (void**)&orig_dataWithContentsOfFile);
 
-        // 4. Сеть
-        Method m4 = class_getInstanceMethod([NSURLSession class], @selector(dataTaskWithRequest:completionHandler:));
-        if(m4) DobbyHook((void*)method_getImplementation(m4), (void*)hook_dataTask, (void**)&orig_dataTask);
-        
-        // 5. Античит
+        // Файлы
+        Method m2 = class_getInstanceMethod([NSFileManager class], @selector(fileExistsAtPath:));
+        if (m2) DobbyHook((void*)method_getImplementation(m2), (void*)hook_fileExistsAtPath, (void**)&orig_fileExistsAtPath);
+        Method m3 = class_getInstanceMethod([NSFileManager class], @selector(contentsOfDirectoryAtPath:error:));
+        if (m3) DobbyHook((void*)method_getImplementation(m3), (void*)hook_contentsOfDirectory, (void**)&orig_contentsOfDirectory);
+        Method m4 = class_getInstanceMethod([NSData class], @selector(dataWithContentsOfFile:));
+        if (m4) DobbyHook((void*)method_getImplementation(m4), (void*)hook_dataWithContentsOfFile, (void**)&orig_dataWithContentsOfFile);
+
+        // Сеть
+        Method m5 = class_getInstanceMethod([NSURLSession class], @selector(dataTaskWithRequest:completionHandler:));
+        if (m5) DobbyHook((void*)method_getImplementation(m5), (void*)hook_dataTask, (void**)&orig_dataTask);
+
+        // Отладка
+        DobbyHook((void*)sysctl, (void*)hook_sysctl, (void**)&orig_sysctl);
+        DobbyHook((void*)ptrace, (void*)hook_ptrace, (void**)&orig_ptrace);
+        DobbyHook((void*)getppid, (void*)hook_getppid, (void**)&orig_getppid);
+        DobbyHook((void*)getenv, (void*)hook_getenv, (void**)&orig_getenv);
+
+        // Античит
         uintptr_t base = get_unity_base();
         if (base) {
             DobbyHook((void*)(base + 0x184B8E8), (void*)hook_Install, (void**)&orig_Install);
-            DobbyHook((void*)(base + 0x184BDDC), (void*)hook_ScanImages, (void**)&orig_ScanImages);
             DobbyHook((void*)(base + 0x184C970), (void*)hook_ScanLoadCommands, (void**)&orig_ScanLoadCommands);
             DobbyHook((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
             DobbyHook((void*)(base + 0x184DD74), (void*)hook_Post, (void**)&orig_Post);
-            DobbyHook((void*)(base + 0x184C614), (void*)hook_ScanFridaPort, (void**)&orig_ScanFridaPort);
-            DobbyHook((void*)(base + 0x184DBD4), (void*)hook_ScanJailbreak, (void**)&orig_ScanJailbreak);
-            DobbyHook((void*)(base + 0x184D688), (void*)hook_ScanBundle, (void**)&orig_ScanBundle);
-            DobbyHook((void*)(base + 0x184CDD8), (void*)hook_ScanFrameworkText, (void**)&orig_ScanFrameworkText);
             DobbyHook((void*)(base + 0x184CD40), (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
-            DobbyHook((void*)(base + 0x184C4F8), (void*)hook_IsSystemPath, (void**)&orig_IsSystemPath);
-            DobbyHook((void*)(base + 0x184ED1C), (void*)hook_RunnerUpdate, (void**)&orig_RunnerUpdate);
             DobbyHook((void*)(base + 0x184E01C), (void*)hook_Verdict, (void**)&orig_Verdict);
         }
-        
-        // 6. Отладка и хэши
-        DobbyHook((void*)sysctl, (void*)hook_sysctl, (void**)&orig_sysctl);
-        DobbyHook((void*)getppid, (void*)hook_getppid, (void**)&orig_getppid);
-        DobbyHook((void*)getenv, (void*)hook_getenv, (void**)&orig_getenv);
-        DobbyHook((void*)CC_MD5, (void*)hook_CC_MD5, (void**)&orig_CC_MD5);
-        DobbyHook((void*)CC_SHA256, (void*)hook_CC_SHA256, (void**)&orig_CC_SHA256);
     });
 }
 
@@ -295,7 +234,7 @@ void on_unity_load(const struct mach_header* mh, intptr_t slide) {
 }
 
 // ==========================================
-// 11. ИНТЕРФЕЙС (ЛЕОН)
+// 10. КНОПКА ЛЕОНА
 // ==========================================
 %hook UIWindow
 - (void)makeKeyAndVisible {
@@ -305,10 +244,15 @@ void on_unity_load(const struct mach_header* mh, intptr_t slide) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             UIButton* btn = [UIButton buttonWithType:UIButtonTypeCustom];
             btn.frame = CGRectMake(20, 100, 60, 60);
+            
             NSData* data = [[NSData alloc] initWithBase64EncodedString:LEON_BASE64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
             UIImage* img = data ? [UIImage imageWithData:data] : nil;
+            
             if (img) [btn setImage:img forState:UIControlStateNormal];
-            else { [btn setTitle:@"L" forState:UIControlStateNormal]; btn.backgroundColor = [UIColor purpleColor]; }
+            else { 
+                [btn setTitle:@"L" forState:UIControlStateNormal]; 
+                btn.backgroundColor = [UIColor purpleColor]; 
+            }
             
             UIPanGestureRecognizer* pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
             [btn addGestureRecognizer:pan];
