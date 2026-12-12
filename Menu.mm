@@ -14,6 +14,7 @@
 
 static bool show_wh = false;
 static bool show_aim = false;
+static bool show_fov = true; // НОВАЯ ГАЛОЧКА: показывать круг или нет
 static float fov_radius = 50.0f;
 static bool isMenuOpen = false;
 static Menu *sharedMenu = nil;
@@ -124,17 +125,18 @@ void setupMenu() {}
             ImGui::Checkbox("Wallhack", &show_wh);
             ImGui::Checkbox("Aimbot", &show_aim);
             
-            // ИСПРАВЛЕНО: Ширина ползунка уменьшена со 230 до 110 (в два раза)
             if (show_aim) {
                 ImGui::SetNextItemWidth(110);
                 ImGui::SliderFloat("Radius", &fov_radius, 10.0f, 100.0f, "%.0f px");
+                ImGui::Checkbox("Show FOV", &show_fov); 
             }
             
             ImGui::Unindent(10.0f);
             ImGui::End();
         }
 
-        if (show_aim) {
+        // ИСПРАВЛЕНО: если меню открыто - показываем всегда. Если закрыто - смотрим на галочку.
+        if (show_aim && (isMenuOpen || show_fov)) {
             ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
             bgDrawList->AddCircle(center, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
