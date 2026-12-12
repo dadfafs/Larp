@@ -1,60 +1,71 @@
 #import <UIKit/UIKit.h>
+#import <substrate.h>
 #import <mach-o/dyld.h>
-#import <mach/mach.h>
 #import "Menu.h"
 
-// --- БАЙПАС АНТИЧИТА (БЛОКИРУЕМ ВСЕ) ---
-void patch_anticheat() {
-    const char *fileName = "UnityFramework";
-    uintptr_t baseAddr = 0;
+// Получаем базовый адрес движка игры
+uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, fileName)) {
-            baseAddr = _dyld_get_image_vmaddr_slide(i);
-            break;
+        if (name && strstr(name, "UnityFramework")) {
+            return _dyld_get_image_vmaddr_slide(i);
         }
     }
+    return 0;
+}
+
+// --- ХУКИ АНТИЧИТА (SRIosAc) ---
+
+// 1. Отключаем сканер файлов
+static void (*orig_ScanLoadCommands)() = NULL;
+static void hook_ScanLoadCommands() { /* Ничего не делаем */ }
+
+// 2. Отключаем сканер картинок
+static void (*orig_ScanImages)() = NULL;
+static void hook_ScanImages() { /* Ничего не делаем */ }
+
+// 3. Говорим, что все файлы системные
+static bool (*orig_IsSystemDylib)(void*) = NULL;
+static bool hook_IsSystemDylib(void* str) { return true; }
+
+// 4. Отключаем создание отчета
+static void (*orig_Report)(void*, void*, void*) = NULL;
+static void hook_Report(void* self, void* type, void* detail) { /* Ничего не делаем */ }
+
+// 5. Отключаем отправку на сервер (Post)
+static void (*orig_Post)(void*, void*) = NULL;
+static void hook_Post(void* self, void* type, void* detail) { /* Ничего не делаем */ }
+
+// 6. Убиваем фоновый таймер античита (Runner.Update)
+static void (*orig_Update)(void*) = NULL;
+static void hook_Update(void* self) { /* Таймер не тикает, сканер не запускается */ }
+
+void bypass_anticheat() {
+    uintptr_t base = get_unity_base();
+    if (!base) return;
+
+    // Хукаем все методы класса SRIosAc
+    MSHookFunction((void*)(base + 0x184C970), (void*)hook_ScanLoadCommands, (void**)&orig_ScanLoadCommands);
+    MSHookFunction((void*)(base + 0x184BDDC), (void*)hook_ScanImages, (void**)&orig_ScanImages);
+    MSHookFunction((void*)(base + 0x184CD40), (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
+    MSHookFunction((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
+    MSHookFunction((void*)(base + 0x184DD74), (void*)hook_Post, (void**)&orig_Post);
     
-    if (baseAddr) {
-        mach_port_t port = mach_task_self();
-        unsigned int ret = 0xD65F03C0; // Инструкция RET (возврат)
-        
-        // 1. Патчим Install (0x184B8E8)
-        uintptr_t installAddr = baseAddr + 0x184B8E8;
-        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        vm_write(port, (mach_vm_address_t)installAddr, (vm_offset_t)&ret, 4);
-        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
-
-        // 2. Патчим Report (0x184C2C0) - чтобы не готовил отчет
-        uintptr_t reportAddr = baseAddr + 0x184C2C0;
-        vm_protect(port, (mach_vm_address_t)reportAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        vm_write(port, (mach_vm_address_t)reportAddr, (vm_offset_t)&ret, 4);
-        vm_protect(port, (mach_vm_address_t)reportAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
-
-        // 3. Патчим Post (0x184DD74) - чтобы не отправлял бан на сервер
-        uintptr_t postAddr = baseAddr + 0x184DD74;
-        vm_protect(port, (mach_vm_address_t)postAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        vm_write(port, (mach_vm_address_t)postAddr, (vm_offset_t)&ret, 4);
-        vm_protect(port, (mach_vm_address_t)postAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
-
-        // 4. Патчим ScanLoadCommands (0x184C970)
-        uintptr_t scanAddr = baseAddr + 0x184C970;
-        vm_protect(port, (mach_vm_address_t)scanAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        vm_write(port, (mach_vm_address_t)scanAddr, (vm_offset_t)&ret, 4);
-        vm_protect(port, (mach_vm_address_t)scanAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
-    }
+    // Убиваем таймер обновления (Runner.Update)
+    MSHookFunction((void*)(base + 0x184ED1C), (void*)hook_Update, (void**)&orig_Update);
 }
 
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     %orig;
-    // Вызываем патч как можно раньше (через 1 секунду)
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        patch_anticheat();
+    // Ждем 2 секунды, чтобы движок загрузился, и ставим хуки
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        bypass_anticheat();
     });
 }
 %end
 
+// --- КНОПКА ЛЕОНА ---
 %hook UIWindow
 - (void)makeKeyAndVisible {
     %orig;
@@ -65,15 +76,11 @@ void patch_anticheat() {
             UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
             button.frame = CGRectMake(20, 100, 60, 60);
             
-            // Ищем Леона (png, webp, jpg) во всех возможных местах
             UIImage *leonImage = nil;
-            NSArray *extensions = @[@"png", @"webp", @"jpg", @"jpeg"];
-            for (NSString *ext in extensions) {
-                NSString *path = [[NSBundle mainBundle] pathForResource:@"icon" ofType:ext];
-                if (path) { leonImage = [UIImage imageWithContentsOfFile:path]; break; }
-            }
+            NSString *bundlePath = [[NSBundle mainBundle] bundlePath];
+            NSString *path1 = [bundlePath stringByAppendingPathComponent:@"icon.png"];
+            leonImage = [UIImage imageWithContentsOfFile:path1];
             if (!leonImage) leonImage = [UIImage imageNamed:@"icon.png"];
-            if (!leonImage) leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
             
             if (leonImage) {
                 [button setImage:leonImage forState:UIControlStateNormal];
@@ -84,7 +91,6 @@ void patch_anticheat() {
             
             UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
             [button addGestureRecognizer:pan];
-            
             [button addTarget:[Menu class] action:@selector(showMenu:) forControlEvents:UIControlEventTouchUpInside];
             
             [self addSubview:button];
