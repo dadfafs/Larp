@@ -89,19 +89,18 @@ void setupMenu() {}
         style.WindowBorderSize = 2.0f;
         
         ImVec4 purple = ImVec4(0.6f, 0.2f, 1.0f, 1.0f);
-        ImVec4 bgColor = ImVec4(0.05f, 0.0f, 0.1f, 0.95f); // Тёмно-фиолетовый
+        ImVec4 bgColor = ImVec4(0.05f, 0.0f, 0.1f, 0.95f);
         
-        // ИСПРАВЛЕНО: Теперь фон окна сам скругляется
         style.Colors[ImGuiCol_WindowBg] = bgColor;
         style.Colors[ImGuiCol_Border] = purple;
         style.Colors[ImGuiCol_CheckMark] = purple;
         style.Colors[ImGuiCol_SliderGrab] = purple;
+        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
         
         if (isMenuOpen) {
             ImGui::SetNextWindowSize(ImVec2(280, 200), ImGuiCond_FirstUseEver);
             ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
 
-            // Рисуем волны внутри окна (они теперь не вылезут за края)
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             ImVec2 p = ImGui::GetWindowPos();
             ImVec2 size = ImGui::GetWindowSize();
@@ -124,10 +123,13 @@ void setupMenu() {}
             ImGui::Separator();
             ImGui::Checkbox("Wallhack", &show_wh);
             ImGui::Checkbox("Aimbot", &show_aim);
+            
+            // ИСПРАВЛЕНО: Ширина ползунка уменьшена со 230 до 110 (в два раза)
             if (show_aim) {
-                ImGui::SetNextItemWidth(230);
+                ImGui::SetNextItemWidth(110);
                 ImGui::SliderFloat("Radius", &fov_radius, 10.0f, 100.0f, "%.0f px");
             }
+            
             ImGui::Unindent(10.0f);
             ImGui::End();
         }
@@ -146,9 +148,21 @@ void setupMenu() {}
     }
     [commandBuffer commit];
 }
-// ... (обработка нажатий как была)
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { UITouch *t = touches.anyObject; ImGuiIO& io = ImGui::GetIO(); io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y); io.MouseDown[0] = true; }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { UITouch *t = touches.anyObject; ImGuiIO& io = ImGui::GetIO(); io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y); }
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { ImGuiIO& io = ImGui::GetIO(); io.MouseDown[0] = false; }
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
+    io.MouseDown[0] = true;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *t = touches.anyObject;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    ImGuiIO& io = ImGui::GetIO();
+    io.MouseDown[0] = false;
+}
 - (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { }
 @end
