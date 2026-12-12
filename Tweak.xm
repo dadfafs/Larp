@@ -8,7 +8,6 @@
 #import "Menu.h"
 #import "leon.h"
 
-// --- БАЗА UNITY ---
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
@@ -18,45 +17,97 @@ uintptr_t get_unity_base() {
 }
 
 // ==========================================
-// ТОЧЕЧНЫЙ ПАТЧ АНТИЧИТА (SRIOSAC)
+// 1. СКРЫТИЕ ИМЕН БИБЛИОТЕК
 // ==========================================
+static const char* (*orig_dyld_get_image_name)(uint32_t idx) = NULL;
+static const char* hook_dyld_get_image_name(uint32_t idx) {
+    if (!orig_dyld_get_image_name) return "/usr/lib/libSystem.B.dylib";
+    const char* name = orig_dyld_get_image_name(idx);
+    if (name && (strstr(name, "333") || strstr(name, "ElleKit") || strstr(name, "CydiaSubstrate"))) {
+        return "/usr/lib/libSystem.B.dylib";
+    }
+    return name;
+}
+
+// ==========================================
+// 2. УНИЧТОЖЕНИЕ ВСЕХ ФУНКЦИЙ АНТИЧИТА
+// ==========================================
+// SRIosAc
 static void (*orig_Install)() = NULL;
+static void (*orig_ScanImages)() = NULL;
 static void (*orig_ScanLoadCommands)() = NULL;
+static void (*orig_ScanBundle)() = NULL;
+static void (*orig_ScanFrameworkText)() = NULL;
+static void (*orig_ScanJailbreak)() = NULL;
+static void (*orig_ScanFridaPort)() = NULL;
 static void (*orig_Report)(void*, void*, void*) = NULL;
 static void (*orig_Post)(void*, void*, void*) = NULL;
 static bool (*orig_IsSystemDylib)(void*) = NULL;
+static bool (*orig_IsSystemPath)(void*) = NULL;
 static void (*orig_Verdict)() = NULL;
 
 static void hook_Install() { }
+static void hook_ScanImages() { }
 static void hook_ScanLoadCommands() { }
+static void hook_ScanBundle() { }
+static void hook_ScanFrameworkText() { }
+static void hook_ScanJailbreak() { }
+static void hook_ScanFridaPort() { }
 static void hook_Report(void* s, void* t, void* d) { }
 static void hook_Post(void* s, void* t, void* d) { }
 static bool hook_IsSystemDylib(void* s) { return true; }
+static bool hook_IsSystemPath(void* s) { return true; }
 static void hook_Verdict() { }
+
+// Фоновые процессы
+static void (*orig_WatcherCreate)() = NULL;
+static void hook_WatcherCreate() { } // Отключаем FilesWatcherAutoStarter
+
+static void (*orig_RunnerUpdate)(void*) = NULL;
+static void hook_RunnerUpdate(void* s) { } // Отключаем таймер сканирования
 
 void setup_bypass() {
     uintptr_t base = get_unity_base();
     if (!base) return;
 
-    // Бьем только по функциям античита
+    // SRIosAc Methods
     DobbyHook((void*)(base + 0x184B8E8), (void*)hook_Install, (void**)&orig_Install);
+    DobbyHook((void*)(base + 0x184BDDC), (void*)hook_ScanImages, (void**)&orig_ScanImages);
     DobbyHook((void*)(base + 0x184C970), (void*)hook_ScanLoadCommands, (void**)&orig_ScanLoadCommands);
+    DobbyHook((void*)(base + 0x184D688), (void*)hook_ScanBundle, (void**)&orig_ScanBundle);
+    DobbyHook((void*)(base + 0x184CDD8), (void*)hook_ScanFrameworkText, (void**)&orig_ScanFrameworkText);
+    DobbyHook((void*)(base + 0x184DBD4), (void*)hook_ScanJailbreak, (void**)&orig_ScanJailbreak);
+    DobbyHook((void*)(base + 0x184C614), (void*)hook_ScanFridaPort, (void**)&orig_ScanFridaPort);
     DobbyHook((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
     DobbyHook((void*)(base + 0x184DD74), (void*)hook_Post, (void**)&orig_Post);
     DobbyHook((void*)(base + 0x184CD40), (void*)hook_IsSystemDylib, (void**)&orig_IsSystemDylib);
-    DobbyHook((void*)(base + 0x184E01C), (void*)hook_Verdict, (void**)&orig_Verdict);
+    DobbyHook((void*)(base + 0x184C4F8), (void*)hook_IsSystemPath, (void**)&orig_IsSystemPath);
+    DobbyHook((void*)(base + 0x184DFB8), (void*)hook_Verdict, (void**)&orig_Verdict); // ИСПРАВЛЕНО
+
+    // Отключаем таймер (SRIosAc.Runner.Update)
+    DobbyHook((void*)(base + 0x184ED1C), (void*)hook_RunnerUpdate, (void**)&orig_RunnerUpdate);
+
+    // Отключаем следящего за файлами (FilesWatcherAutoStarter.Create)
+    DobbyHook((void*)(base + 0x184AF98), (void*)hook_WatcherCreate, (void**)&orig_WatcherCreate);
 }
 
 // ==========================================
-// ЗАПУСК С ЗАДЕРЖКОЙ (ЧЕРЕЗ 5 СЕКУНД)
+// 3. ЗАПУСК
 // ==========================================
+%ctor {
+    // Сразу хукаем dyld (скрываем файлы)
+    void *h = dlopen("/usr/lib/libSystem.B.dylib", RTLD_LAZY);
+    if (h) {
+        DobbyHook(dlsym(h, "_dyld_get_image_name"), (void*)hook_dyld_get_image_name, (void**)&orig_dyld_get_image_name);
+    }
+}
+
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     %orig;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        // Ждем 5 секунд. Игра загрузится, а античит еще не начнет сканировать (у него задержка 20 сек)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             setup_bypass();
         });
     });
@@ -64,7 +115,7 @@ void setup_bypass() {
 %end
 
 // ==========================================
-// КНОПКА ЛЕОНА
+// 4. КНОПКА ЛЕОНА
 // ==========================================
 %hook UIWindow
 - (void)makeKeyAndVisible {
