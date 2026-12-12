@@ -27,19 +27,18 @@ static void (*orig_Post)(void*, void*, void*) = NULL;
 static bool (*orig_IsSystemDylib)(void*) = NULL;
 static void (*orig_Verdict)() = NULL;
 
-// Заглушки (ничего не делают)
 static void hook_Install() { }
 static void hook_ScanLoadCommands() { }
 static void hook_Report(void* s, void* t, void* d) { }
 static void hook_Post(void* s, void* t, void* d) { }
-static bool hook_IsSystemDylib(void* s) { return true; } // Всегда говорим, что файл системный
+static bool hook_IsSystemDylib(void* s) { return true; }
 static void hook_Verdict() { }
 
 void setup_bypass() {
     uintptr_t base = get_unity_base();
     if (!base) return;
 
-    // Бьем только по функциям античита по оффсетам из твоего дампа
+    // Бьем только по функциям античита
     DobbyHook((void*)(base + 0x184B8E8), (void*)hook_Install, (void**)&orig_Install);
     DobbyHook((void*)(base + 0x184C970), (void*)hook_ScanLoadCommands, (void**)&orig_ScanLoadCommands);
     DobbyHook((void*)(base + 0x184C2C0), (void*)hook_Report, (void**)&orig_Report);
@@ -48,16 +47,21 @@ void setup_bypass() {
     DobbyHook((void*)(base + 0x184E01C), (void*)hook_Verdict, (void**)&orig_Verdict);
 }
 
-void on_unity_load(const struct mach_header* mh, intptr_t slide) {
-    Dl_info info;
-    if (dladdr(mh, &info) && strstr(info.dli_fname, "UnityFramework")) {
-        setup_bypass();
-    }
+// ==========================================
+// ЗАПУСК С ЗАДЕРЖКОЙ (ЧЕРЕЗ 5 СЕКУНД)
+// ==========================================
+%hook UnityAppController
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    %orig;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        // Ждем 5 секунд. Игра загрузится, а античит еще не начнет сканировать (у него задержка 20 сек)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            setup_bypass();
+        });
+    });
 }
-
-%ctor {
-    _dyld_register_func_for_add_image(on_unity_load);
-}
+%end
 
 // ==========================================
 // КНОПКА ЛЕОНА
