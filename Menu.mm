@@ -21,13 +21,20 @@ static Menu *sharedMenu = nil;
     if (!sharedMenu) {
         sharedMenu = [[Menu alloc] init];
         sharedMenu.view.hidden = YES;
-        // ИСПРАВЛЕНО: берем первое попавшееся окно, чтобы избежать deprecated keyWindow
         UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
         [window addSubview:sharedMenu.view];
     }
     
     isMenuOpen = !isMenuOpen;
     sharedMenu.view.hidden = !isMenuOpen;
+    
+    // ИСПРАВЛЕНО: Поднимаем кнопку (Леона) над меню, чтобы её можно было нажать еще раз
+    UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
+    for (UIView *v in window.subviews) {
+        if ([v isKindOfClass:[UIButton class]]) {
+            [window bringSubviewToFront:v];
+        }
+    }
 }
 
 void setupMenu() {}
