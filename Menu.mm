@@ -27,7 +27,7 @@ static Menu *sharedMenu = nil;
     }
     isMenuOpen = !isMenuOpen;
     
-    // ИСПРАВЛЕНО: не скрываем view, а отключаем клики, когда меню закрыто
+    // НИКОГДА не скрываем view! Только отключаем клики.
     sharedMenu.view.userInteractionEnabled = isMenuOpen;
     
     UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
@@ -68,7 +68,7 @@ void setupMenu() {}
     mtkView.delegate = self;
     mtkView.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mtkView.backgroundColor = [UIColor clearColor];
-    mtkView.userInteractionEnabled = YES; // Включаем интерактивность для самого Metal-вида
+    mtkView.userInteractionEnabled = YES;
 }
 
 - (void)drawInMTKView:(MTKView *)view {
@@ -99,6 +99,7 @@ void setupMenu() {}
         style.Colors[ImGuiCol_SliderGrab] = purple;
         style.Colors[ImGuiCol_FrameBg] = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
         
+        // Рисуем меню ТОЛЬКО если isMenuOpen
         if (isMenuOpen) {
             ImGui::SetNextWindowSize(ImVec2(280, 200), ImGuiCond_FirstUseEver);
             ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
@@ -136,7 +137,7 @@ void setupMenu() {}
             ImGui::End();
         }
 
-        // Круг рисуется всегда, если включен Aimbot и Show FOV (даже если меню закрыто)
+        // Круг FOV рисуется ВСЕГДА, если включен Aimbot и Show FOV (даже если меню закрыто)
         if (show_aim && show_fov) {
             ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
@@ -153,7 +154,7 @@ void setupMenu() {}
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!isMenuOpen) return; // Если меню закрыто, не перехватываем клики
+    if (!isMenuOpen) return; 
     UITouch *t = touches.anyObject;
     ImGuiIO& io = ImGui::GetIO();
     io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
