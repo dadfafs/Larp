@@ -1,6 +1,4 @@
-#import <Foundation/Foundation.h>
-
-@interface Menu : NSObject
-void setupMenu(void);
+#import <UIKit/UIKit.h>
+@interface Menu : UIViewController
 + (void)showMenu:(id)sender;
 @end
