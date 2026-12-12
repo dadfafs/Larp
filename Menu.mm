@@ -14,7 +14,7 @@
 
 static bool show_wh = false;
 static bool show_aim = false;
-static bool show_fov = true; // НОВАЯ ГАЛОЧКА: показывать круг или нет
+static bool show_fov = true; 
 static float fov_radius = 50.0f;
 static bool isMenuOpen = false;
 static Menu *sharedMenu = nil;
@@ -22,12 +22,13 @@ static Menu *sharedMenu = nil;
 + (void)showMenu:(id)sender {
     if (!sharedMenu) {
         sharedMenu = [[Menu alloc] init];
-        sharedMenu.view.hidden = YES;
         UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
         [window addSubview:sharedMenu.view];
     }
     isMenuOpen = !isMenuOpen;
-    sharedMenu.view.hidden = !isMenuOpen;
+    
+    // ИСПРАВЛЕНО: не скрываем view, а отключаем клики, когда меню закрыто
+    sharedMenu.view.userInteractionEnabled = isMenuOpen;
     
     UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
     for (UIView *v in window.subviews) {
@@ -67,7 +68,7 @@ void setupMenu() {}
     mtkView.delegate = self;
     mtkView.clearColor = MTLClearColorMake(0, 0, 0, 0);
     mtkView.backgroundColor = [UIColor clearColor];
-    mtkView.userInteractionEnabled = YES; 
+    mtkView.userInteractionEnabled = YES; // Включаем интерактивность для самого Metal-вида
 }
 
 - (void)drawInMTKView:(MTKView *)view {
@@ -135,8 +136,8 @@ void setupMenu() {}
             ImGui::End();
         }
 
-        // ИСПРАВЛЕНО: если меню открыто - показываем всегда. Если закрыто - смотрим на галочку.
-        if (show_aim && (isMenuOpen || show_fov)) {
+        // Круг рисуется всегда, если включен Aimbot и Show FOV (даже если меню закрыто)
+        if (show_aim && show_fov) {
             ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
             bgDrawList->AddCircle(center, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
@@ -152,17 +153,20 @@ void setupMenu() {}
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return; // Если меню закрыто, не перехватываем клики
     UITouch *t = touches.anyObject;
     ImGuiIO& io = ImGui::GetIO();
     io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
     io.MouseDown[0] = true;
 }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return;
     UITouch *t = touches.anyObject;
     ImGuiIO& io = ImGui::GetIO();
     io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
 }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return;
     ImGuiIO& io = ImGui::GetIO();
     io.MouseDown[0] = false;
 }
