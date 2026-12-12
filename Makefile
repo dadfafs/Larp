@@ -10,10 +10,9 @@ TWEAK_NAME = 333
 333_USE_SUBSTRATE = 0
 333_OBJ_FILES = libdobby.a
 
-333_CFLAGS = -fobjc-arc -I. -Wno-everything -Wno-deprecated-declarations -fvisibility=hidden -O2
-333_CCFLAGS = -std=c++11 -I. -Wno-everything -Wno-deprecated-declarations -fvisibility=hidden -O2 -fno-exceptions -fno-rtti
-
-333_LDFLAGS = -framework UIKit -framework Foundation -framework CoreGraphics -framework Metal -framework MetalKit -framework CoreFoundation -framework Security -framework SystemConfiguration
+333_CFLAGS = -fobjc-arc -I. -Wno-everything
+333_CCFLAGS = -std=c++11 -I. -Wno-everything
+333_LDFLAGS = -framework UIKit -framework Foundation -framework CoreGraphics -framework Metal -framework MetalKit
 
 333_RESOURCE_FILES = Samson.ttf
 
