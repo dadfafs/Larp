@@ -1,6 +1,4 @@
 #import "Menu.h"
-#import <Foundation/Foundation.h>
-#import <UIKit/UIKit.h>
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
 #import "imgui.h"
@@ -17,14 +15,15 @@ static bool show_wh = false;
 static bool show_aim = false;
 static float fov_radius = 150.0f;
 static bool isMenuOpen = false;
-
 static Menu *sharedMenu = nil;
 
 + (void)showMenu:(id)sender {
     if (!sharedMenu) {
         sharedMenu = [[Menu alloc] init];
         sharedMenu.view.hidden = YES;
-        [[UIApplication sharedApplication].keyWindow addSubview:sharedMenu.view];
+        // ИСПРАВЛЕНО: берем первое попавшееся окно, чтобы избежать deprecated keyWindow
+        UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
+        [window addSubview:sharedMenu.view];
     }
     
     isMenuOpen = !isMenuOpen;
@@ -75,7 +74,6 @@ void setupMenu() {}
         ImGui_ImplMetal_NewFrame(renderPassDescriptor);
         ImGui::NewFrame();
 
-        // --- НАСТРОЙКА ЦВЕТОВ (Черный фон, фиолетовая обводка) ---
         ImGuiStyle& style = ImGui::GetStyle();
         style.WindowRounding = 10.0f;
         style.FrameRounding = 5.0f;
@@ -90,10 +88,8 @@ void setupMenu() {}
         style.Colors[ImGuiCol_SliderGrab] = purple;
         style.Colors[ImGuiCol_FrameBg] = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
         
-        // --- ОКНО МЕНЮ ---
         if (isMenuOpen) {
             ImGui::SetNextWindowSize(ImVec2(250, 150), ImGuiCond_FirstUseEver);
-            // Убираем заголовок, иконки и рамки изменения размера
             ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
             
             ImGui::TextColored(purple, "Standoff 2 Private");
@@ -109,7 +105,6 @@ void setupMenu() {}
             ImGui::End();
         }
 
-        // --- ОТРИСОВКА КРУГА FOV ---
         if (show_aim) {
             ImDrawList* drawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
