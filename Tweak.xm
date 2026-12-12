@@ -15,7 +15,6 @@
 
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_BypassInitialized = NO;
-static int g_LastStatus = 0;
 
 typedef enum {
     BypassStatus_OK = 0,
@@ -24,6 +23,9 @@ typedef enum {
     BypassStatus_InvalidAddress,
     BypassStatus_AlreadyInitialized
 } BypassStatus;
+
+// ИСПРАВЛЕНО: теперь g_LastStatus имеет тип BypassStatus, а не int
+static BypassStatus g_LastStatus = BypassStatus_OK;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -36,7 +38,7 @@ void log_status(BypassStatus status) {
 }
 
 // ==========================================
-// 2. ПОИСК БАЗЫ UNITY (По заголовку)
+// 2. ПОИСК БАЗЫ UNITY
 // ==========================================
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
@@ -134,7 +136,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// 6. КНОПКА ЛЕОНА (Без конфликтов)
+// 6. КНОПКА ЛЕОНА
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
@@ -163,7 +165,6 @@ BypassStatus setup_bypass() {
     CGFloat screenWidth = window.bounds.size.width;
     CGFloat screenHeight = window.bounds.size.height;
     
-    // Адаптивная позиция с учетом Safe Area
     CGFloat safeTop = 0;
     if (@available(iOS 11.0, *)) {
         safeTop = window.safeAreaInsets.top;
@@ -181,7 +182,6 @@ BypassStatus setup_bypass() {
         self.button.backgroundColor = [UIColor purpleColor];
     }
     
-    // Настройка жестов (без конфликтов)
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     pan.cancelsTouchesInView = NO;
     [self.button addGestureRecognizer:pan];
@@ -222,18 +222,15 @@ BypassStatus setup_bypass() {
 @end
 
 // ==========================================
-// 7. ЗАПУСК (Без лишних потоков)
+// 7. ЗАПУСК
 // ==========================================
-%ctor {
-    // Ничего не делаем, просто ждем загрузки приложения
-}
+%ctor { }
 
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     %orig;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        // Ждем 6 секунд для загрузки Unity
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!g_BypassInitialized) {
                 setup_bypass();
