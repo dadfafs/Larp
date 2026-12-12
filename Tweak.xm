@@ -7,13 +7,11 @@
 #import <MetalKit/MetalKit.h>
 #import <mach-o/dyld.h>
 #import <mach/mach.h>
-#import <mach/mach_vm.h>
 #import <mach-o/nlist.h>
 #import <string.h>
 #import <dlfcn.h>
 #import <sys/stat.h>
 #import <sys/sysctl.h>
-#import <sys/ptrace.h>
 #import <sys/socket.h>
 #import <sys/ioctl.h>
 #import <netdb.h>
@@ -37,7 +35,6 @@ static char* xor_decrypt(const unsigned char* data, int len, unsigned char key) 
     return out;
 }
 
-// Скрываем ключевые слова, чтобы их не нашли через strings
 static char* get_333() { unsigned char d[] = {0x73, 0x73, 0x73, 0x1e, 0x65, 0x7a, 0x65, 0x6f, 0x61}; return xor_decrypt(d, 9, 0x01); } 
 static char* get_elle() { unsigned char d[] = {0x6d, 0x6d, 0x67, 0x6a, 0x6f, 0x6d, 0x78}; return xor_decrypt(d, 7, 0x01); }
 static char* get_cydia() { unsigned char d[] = {0x62, 0x6a, 0x61, 0x6a, 0x62}; return xor_decrypt(d, 5, 0x01); }
@@ -154,14 +151,8 @@ static id hook_dataTask(id s, SEL c, NSURLRequest* r, void (^comp)(NSData*, NSUR
     return orig_dataTask(s, c, r, comp);
 }
 
-static int (*orig_connect)(int, const struct sockaddr*, socklen_t) = NULL;
-static int hook_connect(int sock, const struct sockaddr* addr, socklen_t len) {
-    // В идеале нужно резолвить IP, но для блокировки на уровне NSURLSession этого достаточно
-    return orig_connect(sock, addr, len);
-}
-
 // ==========================================
-// 7. АНТИ-ОТЛАДКА И ПРОВЕРКА СРЕДЫ
+// 7. АНТИ-ОТЛАДКА
 // ==========================================
 static int (*orig_sysctl)(int*, u_int, void*, size_t*, void*, size_t) = NULL;
 static int hook_sysctl(int* name, u_int namelen, void* info, size_t* size, void* n, size_t ns) {
@@ -172,9 +163,6 @@ static int hook_sysctl(int* name, u_int namelen, void* info, size_t* size, void*
     }
     return orig_sysctl(name, namelen, info, size, n, ns);
 }
-
-static int (*orig_ptrace)(int, pid_t, caddr_t, int) = NULL;
-static int hook_ptrace(int r, pid_t p, caddr_t a, int d) { return 0; }
 
 static pid_t (*orig_getppid)(void) = NULL;
 static pid_t hook_getppid(void) { return 1; }
@@ -200,12 +188,6 @@ static unsigned char* hook_CC_SHA256(const void* d, CC_LONG l, unsigned char* md
     unsigned char fake[32] = {0};
     memcpy(md, fake, 32);
     return md;
-}
-
-static kern_return_t (*orig_vm_read_overwrite)(vm_map_read_t, mach_vm_address_t, mach_vm_size_t, mach_vm_address_t, mach_vm_size_t*) = NULL;
-static kern_return_t hook_vm_read_overwrite(vm_map_read_t t, mach_vm_address_t a, mach_vm_size_t s, mach_vm_address_t d, mach_vm_size_t* o) {
-    // Перехватываем чтение памяти (античит может проверять наши хуки)
-    return orig_vm_read_overwrite(t, a, s, d, o);
 }
 
 // ==========================================
@@ -240,7 +222,7 @@ static void hook_RunnerUpdate(void* s) { }
 static void hook_Verdict() { }
 
 // ==========================================
-// 10. ИНИЦИАЛИЗАЦИЯ (МОМЕНТАЛЬНЫЙ СТАРТ)
+// 10. ИНИЦИАЛИЗАЦИЯ
 // ==========================================
 static dispatch_once_t onceToken;
 void setup_bypass() {
@@ -294,7 +276,6 @@ void setup_bypass() {
         
         // 6. Отладка и хэши
         DobbyHook((void*)sysctl, (void*)hook_sysctl, (void**)&orig_sysctl);
-        DobbyHook((void*)ptrace, (void*)hook_ptrace, (void**)&orig_ptrace);
         DobbyHook((void*)getppid, (void*)hook_getppid, (void**)&orig_getppid);
         DobbyHook((void*)getenv, (void*)hook_getenv, (void**)&orig_getenv);
         DobbyHook((void*)CC_MD5, (void*)hook_CC_MD5, (void**)&orig_CC_MD5);
@@ -310,7 +291,6 @@ void on_unity_load(const struct mach_header* mh, intptr_t slide) {
 }
 
 %ctor {
-    // Регистрируем загрузку, чтобы поймать момент старта Unity
     _dyld_register_func_for_add_image(on_unity_load);
 }
 
