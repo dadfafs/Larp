@@ -4,9 +4,6 @@
 #import "imgui.h"
 #import "imgui_impl_metal.h"
 
-// Структура для координат
-struct Vector3 { float x, y, z; };
-
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
@@ -16,7 +13,7 @@ struct Vector3 { float x, y, z; };
 
 static bool show_wh = false;
 static bool show_aim = false;
-static float fov_radius = 150.0f;
+static float fov_radius = 50.0f; // Начальное значение
 static bool isMenuOpen = false;
 static Menu *sharedMenu = nil;
 
@@ -110,28 +107,15 @@ void setupMenu() {}
             ImGui::Checkbox("Wallhack", &show_wh);
             ImGui::Checkbox("Aimbot", &show_aim);
             
-            if (show_aim) ImGui::SliderFloat("Radius", &fov_radius, 50.0f, 400.0f, "%.0f px");
+            // ТЕ САМЫЕ ПОЛЗУНКИ 10-100
+            if (show_aim) ImGui::SliderFloat("Radius", &fov_radius, 10.0f, 100.0f, "%.0f px");
             
             ImGui::End();
         }
 
-        if (show_wh) {
-            ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-            
-            // --- ЗДЕСЬ БУДЕТ РЕАЛЬНЫЙ WH ---
-            // Пока игроков нет, рисуем тестовый красный квадрат по центру.
-            ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-            drawList->AddRect(ImVec2(center.x - 50, center.y - 50), ImVec2(center.x + 50, center.y + 50), IM_COL32(255, 0, 0, 255), 0.0f, 0, 3.0f);
-            drawList->AddText(ImVec2(center.x - 30, center.y - 70), IM_COL32(255, 0, 0, 255), "WH TEST");
+        // КРАСНЫЙ КВАДРАТ УБРАН. Здесь больше ничего нет.
 
-            // ПСЕВДОКОД (как это будет работать в матче):
-            // 1. Получаем массив игроков из памяти (пока не знаем адрес).
-            // 2. В цикле проходимся по каждому игроку.
-            // 3. Читаем его Vector3 pos.
-            // 4. Переводим в экранные координаты (WorldToScreen).
-            // 5. Рисуем drawList->AddRect(...)
-        }
-
+        // Круг FOV аимбота
         if (show_aim) {
             ImDrawList* drawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
