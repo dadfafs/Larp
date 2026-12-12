@@ -28,7 +28,6 @@ static Menu *sharedMenu = nil;
     isMenuOpen = !isMenuOpen;
     sharedMenu.view.hidden = !isMenuOpen;
     
-    // ИСПРАВЛЕНО: Поднимаем кнопку (Леона) над меню, чтобы её можно было нажать еще раз
     UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
     for (UIView *v in window.subviews) {
         if ([v isKindOfClass:[UIButton class]]) {
@@ -110,6 +109,16 @@ void setupMenu() {}
             }
             
             ImGui::End();
+        }
+
+        // --- ТЕСТОВЫЙ WH: Рисуем красный квадрат по центру экрана ---
+        if (show_wh) {
+            ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+            ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
+            // Рисуем квадрат 100х100 в центре
+            drawList->AddRect(ImVec2(center.x - 50, center.y - 50), ImVec2(center.x + 50, center.y + 50), IM_COL32(255, 0, 0, 255), 0.0f, 0, 3.0f);
+            // И пишем текст рядом
+            drawList->AddText(ImVec2(center.x - 30, center.y - 70), IM_COL32(255, 0, 0, 255), "WH TEST");
         }
 
         if (show_aim) {
