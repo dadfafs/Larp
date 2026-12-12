@@ -96,8 +96,7 @@ void setup_bypass() {
                 button.backgroundColor = [UIColor purpleColor];
             }
             
-            button.layer.cornerRadius = 30;
-            button.clipsToBounds = YES;
+            // Убрали обрезку в круг, теперь Леон квадратный и целый!
             
             UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
             [button addGestureRecognizer:pan];
