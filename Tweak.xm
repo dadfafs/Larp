@@ -100,9 +100,12 @@ static void log_to_file(const char *message) {
 // ДИАГНОСТИКА: CODE SIGNATURE FLAGS / VM PROTECTION
 // ==========================================
 // csops не объявлен в публичных заголовках — рантайм-символ в libSystem,
-// доступен всегда на iOS без дополнительного линковки. Значения флагов
+// доступен всегда на iOS без дополнительной линковки. Значения флагов
 // взяты из открытого XNU (bsd/sys/codesign.h), не вымышлены.
-extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+// extern "C" обязателен: файл компилируется как Objective-C++, без
+// extern "C" компилятор мангловал бы имя под C++ и линкер не находил
+// бы символ "_csops" из libsystem_kernel.dylib.
+extern "C" int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 #define CS_OPS_STATUS 0
 #define CS_DEBUGGED   0x10000000
 
@@ -329,10 +332,6 @@ static bool safe_attach(const HandlerDef *h, uintptr_t base) {
     snprintf(logbuf, sizeof(logbuf), "ATTACH %s: bytes=%s", h->label, hexbuf);
     log_to_file_sync(logbuf);
 
-    // DIAG: протекция страницы непосредственно перед патчем —
-    // если max_protection не включает VM_PROT_WRITE, маппинг hard-RX
-    // и DobbyHook не сможет сделать remap/mprotect вне зависимости
-    // от CS_DEBUGGED.
     log_region_protection(target);
 
     int result = DobbyHook((void*)target, h->replacement, h->original);
@@ -394,8 +393,6 @@ EngineStatus setup_engine(void) {
     g_EngineState.error[0] = '\0';
     [g_StateLock unlock];
 
-    // DIAG: один раз за запуск сетапа, до цикла хуков —
-    // показывает, стоит ли CS_DEBUGGED на процессе вообще.
     log_cs_flags();
 
     if (!find_engine_image()) {
@@ -516,10 +513,8 @@ static void schedule_engine_setup(NSUInteger attempt) {
 // ==========================================
 // LOGOS HOOKS
 // ==========================================
-// ВАЖНО: %group должна быть объявлена ДО любого текстового вхождения
-// %init(UnityHooks) в файле — Logos однопроходный и не смотрит, что
-// вызов находится внутри функции, которая выполнится позже в рантайме.
-// Поэтому группа идёт первой, раньше gating-функций, которые её вызывают.
+// %group должна быть объявлена ДО любого текстового вхождения
+// %init(UnityHooks) в файле — Logos однопроходный.
 %group UnityHooks
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
