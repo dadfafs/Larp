@@ -4,7 +4,7 @@
 #import <mach-o/loader.h>
 #import <mach-o/nlist.h>
 #import <mach/mach.h>
-#import <mach/mach_vm.h>
+#import <mach/vm_map.h>
 #import <dispatch/dispatch.h>
 #import <stdio.h>
 #import <string.h>
@@ -170,13 +170,13 @@ static uintptr_t resolve_symbol_by_name(const char *symbol_name) {
 // ==========================================
 // БЕЗОПАСНОЕ ЧТЕНИЕ ПАМЯТИ
 // ==========================================
-static BOOL safe_read_memory(mach_vm_address_t address, void *outBuf, mach_vm_size_t size) {
-    mach_vm_size_t outSize = 0;
-    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
-                                               address,
-                                               size,
-                                               (mach_vm_address_t)outBuf,
-                                               &outSize);
+static BOOL safe_read_memory(vm_address_t address, void *outBuf, vm_size_t size) {
+    vm_size_t outSize = 0;
+    kern_return_t kr = vm_read_overwrite(mach_task_self(),
+                                          address,
+                                          size,
+                                          (vm_address_t)outBuf,
+                                          &outSize);
     return (kr == KERN_SUCCESS && outSize == size);
 }
 
@@ -272,7 +272,7 @@ static bool safe_attach(const HandlerDef *h, uintptr_t base) {
     log_to_file_sync(logbuf);
 
     uint8_t bytes[16] = {0};
-    if (!safe_read_memory((mach_vm_address_t)target, bytes, sizeof(bytes))) {
+    if (!safe_read_memory((vm_address_t)target, bytes, sizeof(bytes))) {
         snprintf(logbuf, sizeof(logbuf), "ATTACH %s: UNREADABLE MEMORY at 0x%lx, skip", h->label, (unsigned long)target);
         log_to_file_sync(logbuf);
         return false;
