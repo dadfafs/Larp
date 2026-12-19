@@ -22,6 +22,10 @@ static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_BypassInitialized = NO;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
+// НОВОЕ: глобальный статус проверки (читается из 0x41C8C58)
+static uint32_t g_LastMethodsStatus = 0xFFFFFFFF; // 0xFFFFFFFF = ещё не вызывалась
+static BOOL g_MethodsStatusValid = NO;
+
 void log_status(BypassStatus status) {
     switch(status) {
         case BypassStatus_OK: LOG(@"Status: OK"); break;
@@ -63,7 +67,7 @@ static void (*orig_dptr)() = NULL;
 static void (*orig_bundle_images)() = NULL;
 static void (*orig_runtime)() = NULL;
 static void (*orig_methods_allowed)() = NULL;
-static void (*orig_methods)() = NULL;
+static void (*orig_methods)(void*) = NULL;
 
 static void hook_jailbroken() { LOG(@"_sr_checks_jailbroken blocked"); }
 static void hook_tweaks() { LOG(@"_sr_checks_tweaks blocked"); }
@@ -77,7 +81,22 @@ static void hook_dptr() { LOG(@"_sr_checks_dptr blocked"); }
 static void hook_bundle_images() { LOG(@"_sr_checks_bundle_images blocked"); }
 static void hook_runtime() { LOG(@"_sr_checks_runtime blocked"); }
 static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked"); }
-static void hook_methods() { LOG(@"_sr_checks_methods blocked"); }
+
+// Хук на _sr_checks_methods: вызываем оригинал и читаем глобальную переменную
+static void hook_methods(void* context) {
+    LOG(@"_sr_checks_methods called");
+    // Вызываем оригинал, чтобы функция выполнила свою работу (и записала статус в 0x41C8C58)
+    if (orig_methods) orig_methods(context);
+    
+    // Читаем глобальную переменную 0x41C8C58 (относительно базы Unity)
+    uintptr_t base = get_unity_base();
+    if (base) {
+        uint32_t status = *(uint32_t*)(base + 0x41C8C58);
+        g_LastMethodsStatus = status;
+        g_MethodsStatusValid = YES;
+        LOG(@"_sr_checks_methods status: %u", status);
+    }
+}
 
 bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
     if (!base || !offset) { LOG(@"Hook %s: invalid base/offset", name); return false; }
