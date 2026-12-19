@@ -19,6 +19,7 @@ typedef enum {
     BypassStatus_InvalidAddress,
     BypassStatus_AlreadyInitialized
 } BypassStatus;
+BypassStatus setup_bypass(void);
 
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
