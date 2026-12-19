@@ -7,6 +7,8 @@
 #import <mach/vm_map.h>
 #import <mach/vm_region.h>
 #import <sys/types.h>
+#import <sys/ptrace.h>
+#import <errno.h>
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
 #import <stdio.h>
@@ -97,17 +99,20 @@ static void log_to_file(const char *message) {
 #define LOG(fmt, ...) NSLog(@"[333] " fmt, ##__VA_ARGS__)
 
 // ==========================================
-// ДИАГНОСТИКА: CODE SIGNATURE FLAGS / VM PROTECTION
+// ДИАГНОСТИКА: CODE SIGNATURE FLAGS / VM PROTECTION / SELF-TRACE
 // ==========================================
-// csops не объявлен в публичных заголовках — рантайм-символ в libSystem,
-// доступен всегда на iOS без дополнительной линковки. Значения флагов
-// взяты из открытого XNU (bsd/sys/codesign.h), не вымышлены.
-// extern "C" обязателен: файл компилируется как Objective-C++, без
-// extern "C" компилятор мангловал бы имя под C++ и линкер не находил
-// бы символ "_csops" из libsystem_kernel.dylib.
+// csops/ptrace не объявлены в публичных заголовках — рантайм-символы
+// в libSystem. extern "C" обязателен: файл компилируется как
+// Objective-C++, иначе компилятор мангловал бы имя под C++ и линкер
+// не находил бы символ из libsystem_kernel.dylib.
 extern "C" int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
 #define CS_OPS_STATUS 0
 #define CS_DEBUGGED   0x10000000
+
+// PT_TRACE_ME не объявлен в публичных заголовках на iOS, значение 0 —
+// стандартное для ptrace trace-self (совпадает с BSD/XNU исходниками).
+#define PT_TRACE_ME 0
+extern "C" int ptrace(int request, pid_t pid, caddr_t addr, int data);
 
 static void log_cs_flags(void) {
     uint32_t flags = 0;
@@ -116,6 +121,20 @@ static void log_cs_flags(void) {
     snprintf(buf, sizeof(buf), "DIAG CSOPS rc=%d flags=0x%x CS_DEBUGGED=%d",
              rc, flags, (flags & CS_DEBUGGED) != 0);
     log_to_file_sync(buf);
+}
+
+// Переводит процесс в трассируемое состояние, что на джейлбрейке
+// обычно поднимает CS_DEBUGGED и снимает запрет на запись в код-страницы
+// с maxprot, допускающим VM_PROT_EXECUTE. На не-джейлбрейкнутом окружении
+// (sideload без полного AMFI-патча) ожидаемо может вернуть -1/EPERM —
+// это диагностируется логом ниже, а не маскируется.
+static void try_self_trace(void) {
+    errno = 0;
+    int rc = ptrace(PT_TRACE_ME, 0, 0, 0);
+    char buf[128];
+    snprintf(buf, sizeof(buf), "DIAG PTRACE_ME rc=%d errno=%d", rc, errno);
+    log_to_file_sync(buf);
+    log_cs_flags(); // повторный замер сразу после — подтвердить, что флаг реально встал
 }
 
 static void log_region_protection(uintptr_t addr) {
@@ -136,6 +155,52 @@ static void log_region_protection(uintptr_t addr) {
     } else {
         snprintf(buf, sizeof(buf), "DIAG REGION addr=0x%lx kr=%d (vm_region_64 FAILED)", (unsigned long)addr, kr);
     }
+    log_to_file_sync(buf);
+}
+
+// Возвращает true, если адрес принадлежит сегменту с maxprot, допускающим
+// VM_PROT_EXECUTE. Используется safe_attach, чтобы отсеять цели, патч
+// которых структурно невозможен без kernel r/w, вместо молчаливого -1.
+static BOOL region_allows_exec(uintptr_t addr) {
+    vm_address_t region_addr = (vm_address_t)addr;
+    vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object_name;
+    kern_return_t kr = vm_region_64(mach_task_self(), &region_addr, &region_size,
+                                     VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info,
+                                     &info_count, &object_name);
+    if (kr != KERN_SUCCESS) return YES; // не смогли проверить — не блокируем, пусть решает DobbyHook
+    return (info.max_protection & VM_PROT_EXECUTE) != 0;
+}
+
+// Определяет сегмент Mach-O (по невыровненному/unslid адресу), которому
+// принадлежит target, и логирует его имя и initprot. Нужно, чтобы
+// отличить "код в __TEXT с нестандартной защитой" от "резолвер попал
+// не в тело функции, а в __DATA/__DATA_CONST (stub/GOT/lazy pointer)".
+static void log_segment_for_address(uintptr_t addr) {
+    if (!g_EngineHeader) return;
+    const struct mach_header_64 *header64 = (const struct mach_header_64 *)g_EngineHeader;
+    uintptr_t cur = (uintptr_t)header64 + sizeof(struct mach_header_64);
+    uintptr_t unslid = addr - (uintptr_t)g_EngineSlide;
+
+    for (uint32_t i = 0; i < header64->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)cur;
+        if (lc->cmdsize == 0 || lc->cmdsize > 0x10000) break;
+        if (lc->cmd == LC_SEGMENT_64) {
+            struct segment_command_64 *seg = (struct segment_command_64 *)lc;
+            if (unslid >= seg->vmaddr && unslid < seg->vmaddr + seg->vmsize) {
+                char buf[192];
+                snprintf(buf, sizeof(buf), "DIAG SEGMENT addr=0x%lx segname=%.16s segprot=0x%x",
+                         (unsigned long)addr, seg->segname, seg->initprot);
+                log_to_file_sync(buf);
+                return;
+            }
+        }
+        cur += lc->cmdsize;
+    }
+    char buf[96];
+    snprintf(buf, sizeof(buf), "DIAG SEGMENT addr=0x%lx NOT FOUND IN ANY SEGMENT", (unsigned long)addr);
     log_to_file_sync(buf);
 }
 
@@ -332,7 +397,18 @@ static bool safe_attach(const HandlerDef *h, uintptr_t base) {
     snprintf(logbuf, sizeof(logbuf), "ATTACH %s: bytes=%s", h->label, hexbuf);
     log_to_file_sync(logbuf);
 
+    // DIAG: протекция страницы и сегмент-владелец — до попытки патча.
     log_region_protection(target);
+    log_segment_for_address(target);
+
+    // GATE: если maxprot на этой странице никогда не допустит
+    // VM_PROT_EXECUTE, патч структурно невозможен без kernel r/w.
+    // Не тратим попытку на DobbyHook — фиксируем причину явно.
+    if (!region_allows_exec(target)) {
+        snprintf(logbuf, sizeof(logbuf), "ATTACH %s: SKIPPED maxprot lacks VM_PROT_EXECUTE, cannot ever patch here", h->label);
+        log_to_file_sync(logbuf);
+        return false;
+    }
 
     int result = DobbyHook((void*)target, h->replacement, h->original);
     snprintf(logbuf, sizeof(logbuf), "ATTACH %s: result=%d", h->label, result);
@@ -561,6 +637,11 @@ static void unity_image_added(const struct mach_header *mh, intptr_t slide) {
         initialize_engine_objects();
         LOG(@"TWEAK LOADED");
         log_to_file("TWEAK_LOADED");
+
+        // Попытка поднять CS_DEBUGGED до первой попытки DobbyHook —
+        // на джейлбрейке обычно разблокирует запись на страницах,
+        // чей maxprot допускает VM_PROT_EXECUTE.
+        try_self_trace();
 
         %init();
 
