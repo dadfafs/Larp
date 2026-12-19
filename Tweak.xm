@@ -404,8 +404,6 @@ EngineStatus setup_engine(void) {
     UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
     if (image) [self.button setImage:image forState:UIControlStateNormal];
     else { [self.button setTitle:@"L" forState:UIControlStateNormal]; self.button.backgroundColor = UIColor.purpleColor; }
-    self.button.layer.cornerRadius = size / 2;
-    self.button.clipsToBounds = YES;
     [self.button addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
     [self.button addGestureRecognizer:pan];
