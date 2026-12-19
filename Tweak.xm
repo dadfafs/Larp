@@ -21,8 +21,6 @@ typedef enum {
 
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
-
-// ГЛОБАЛЬНАЯ ПЕРЕМЕННАЯ ДЛЯ КРУЖКА В МЕНЮ (без серого)
 BOOL g_BypassInitialized = NO;
 
 void log_status(BypassStatus status) {
@@ -105,40 +103,43 @@ bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replace
     else { LOG(@"Hook %s: FAILED (code %d)", name, result); return false; }
 }
 
+// Глобальный массив хуков (вынесен из функции, чтобы block мог его захватить)
+struct HookDef {
+    const char* name;
+    uintptr_t offset;
+    void* replacement;
+    void** original;
+};
+
+static HookDef g_Hooks[] = {
+    {"_sr_checks_jailbroken", 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken},
+    {"_sr_checks_tweaks", 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks},
+    {"_sr_checks_spot", 0x210550, (void*)hook_spot, (void**)&orig_spot},
+    {"_sr_checks_hashes", 0x210668, (void*)hook_hashes, (void**)&orig_hashes},
+    {"_sr_checks_images", 0x210D3C, (void*)hook_images, (void**)&orig_images},
+    {"_sr_checks_intruders", 0x211040, (void*)hook_intruders, (void**)&orig_intruders},
+    {"_sr_checks_manifest_reset", 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset},
+    {"_sr_checks_manifest_add", 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add},
+    {"_sr_checks_dptr", 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr},
+    {"_sr_checks_bundle_images", 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images},
+    {"_sr_checks_runtime", 0x212A98, (void*)hook_runtime, (void**)&orig_runtime},
+    {"_sr_checks_methods_allowed", 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed},
+    {"_sr_checks_methods", 0x212FD8, (void*)hook_methods, (void**)&orig_methods},
+    {"host_report", 0x20F134, (void*)hook_host_report, (void**)&orig_host_report},
+};
+
 BypassStatus setup_bypass() {
     pthread_mutex_lock(&g_StateMutex);
     if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); pthread_mutex_unlock(&g_StateMutex); return BypassStatus_AlreadyInitialized; }
     uintptr_t base = get_unity_base();
     if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
 
-    struct HookDef {
-        const char* name;
-        uintptr_t offset;
-        void* replacement;
-        void** original;
-    };
-    HookDef hooks[] = {
-        {"_sr_checks_jailbroken", 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken},
-        {"_sr_checks_tweaks", 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks},
-        {"_sr_checks_spot", 0x210550, (void*)hook_spot, (void**)&orig_spot},
-        {"_sr_checks_hashes", 0x210668, (void*)hook_hashes, (void**)&orig_hashes},
-        {"_sr_checks_images", 0x210D3C, (void*)hook_images, (void**)&orig_images},
-        {"_sr_checks_intruders", 0x211040, (void*)hook_intruders, (void**)&orig_intruders},
-        {"_sr_checks_manifest_reset", 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset},
-        {"_sr_checks_manifest_add", 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add},
-        {"_sr_checks_dptr", 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr},
-        {"_sr_checks_bundle_images", 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images},
-        {"_sr_checks_runtime", 0x212A98, (void*)hook_runtime, (void**)&orig_runtime},
-        {"_sr_checks_methods_allowed", 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed},
-        {"_sr_checks_methods", 0x212FD8, (void*)hook_methods, (void**)&orig_methods},
-        {"host_report", 0x20F134, (void*)hook_host_report, (void**)&orig_host_report},
-    };
-    int count = sizeof(hooks) / sizeof(hooks[0]);
+    int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
 
     __block int failed = 0;
     for (int i = 0; i < count; i++) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!safe_hook(hooks[i].name, base, hooks[i].offset, hooks[i].replacement, hooks[i].original)) {
+            if (!safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original)) {
                 failed++;
             }
             if (i == count - 1) {
