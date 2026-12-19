@@ -1,233 +1,381 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
-#import <string.h>
-#import <dlfcn.h>
-#import <pthread.h>
+#import <mach-o/loader.h>
+#import <mach-o/nlist.h>
+#import <mach/mach.h>
+#import <mach/mach_vm.h>
+#import <dispatch/dispatch.h>
 #import <stdio.h>
-#import <errno.h>
-#import "dobby.h"
+#import <string.h>
 #import "Menu.h"
 #import "leon.h"
+#import "dobby.h"
+
+#define ENGINE_LOG_FILE @"333.log"
+
+typedef NS_ENUM(NSInteger, EngineStatus) {
+    EngineStatus_NotStarted = 0,
+    EngineStatus_Initializing,
+    EngineStatus_OK,
+    EngineStatus_UnityNotFound,
+    EngineStatus_Failed
+};
+
+typedef struct {
+    EngineStatus status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+} EngineState;
+
+static NSLock *g_StateLock;
+static EngineState g_EngineState = { EngineStatus_NotStarted, NO, NO, 0, 0, {0} };
+static dispatch_queue_t g_EngineQueue;
+
+// ==========================================
+// ЛОГГЕР
+// ==========================================
+static NSDateFormatter *g_DateFormatter;
+static dispatch_queue_t g_LogQueue;
+
+static void init_logger(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        g_LogQueue = dispatch_queue_create("com.drop.log", DISPATCH_QUEUE_SERIAL);
+        g_DateFormatter = [[NSDateFormatter alloc] init];
+        g_DateFormatter.dateFormat = @"yyyy-MM-dd HH:mm:ss.SSS";
+    });
+}
+
+static NSString *EngineLogPath(void) {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *documents = paths.firstObject;
+    if (!documents) return nil;
+    return [documents stringByAppendingPathComponent:ENGINE_LOG_FILE];
+}
+
+static void log_to_file_sync(const char *message) {
+    if (!message) return;
+    init_logger();
+    NSString *path = EngineLogPath();
+    if (!path) return;
+    NSString *ts = [g_DateFormatter stringFromDate:[NSDate date]];
+    NSString *line = [NSString stringWithFormat:@"[%@] %s\n", ts, message];
+    dispatch_sync(g_LogQueue, ^{
+        FILE *file = fopen(path.fileSystemRepresentation, "a");
+        if (file) {
+            fputs(line.UTF8String, file);
+            fflush(file);
+            fclose(file);
+        }
+    });
+}
+
+static void log_to_file(const char *message) {
+    if (!message) return;
+    init_logger();
+    NSString *path = EngineLogPath();
+    if (!path) return;
+    NSString *ts = [g_DateFormatter stringFromDate:[NSDate date]];
+    NSString *line = [NSString stringWithFormat:@"[%@] %s\n", ts, message];
+    dispatch_async(g_LogQueue, ^{
+        FILE *file = fopen(path.fileSystemRepresentation, "a");
+        if (file) {
+            fputs(line.UTF8String, file);
+            fflush(file);
+            fclose(file);
+        }
+    });
+}
 
 #define LOG(fmt, ...) NSLog(@"[333] " fmt, ##__VA_ARGS__)
 
-typedef enum {
-    BypassStatus_OK = 0,
-    BypassStatus_UnityNotFound,
-    BypassStatus_HookFailed,
-    BypassStatus_InvalidAddress,
-    BypassStatus_AlreadyInitialized
-} BypassStatus;
-BypassStatus setup_bypass(void);
+// ==========================================
+// ПОИСК ОБРАЗА UnityFramework
+// ==========================================
+static const struct mach_header *g_EngineHeader = NULL;
+static intptr_t g_EngineSlide = 0;
 
-static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
-static BypassStatus g_LastStatus = BypassStatus_OK;
-
-BOOL g_BypassInitialized = NO;
-char g_HookError[512] = {0};
-int g_FailedHookCount = 0;
-int g_AttemptedHookCount = 0;
-BOOL g_HookSetupCompleted = NO;
-
-void log_to_file(const char* msg) {
-    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    if (!documents) { NSLog(@"[HookDiag] Documents is nil!"); return; }
-    NSString *logPath = [documents stringByAppendingPathComponent:@"333.log"];
-    FILE *f = fopen([logPath fileSystemRepresentation], "a");
-    if (f) {
-        fprintf(f, "[HookDiag] %s\n", msg);
-        fflush(f);
-        fclose(f);
-    } else {
-        NSLog(@"[HookDiag] fopen failed: errno=%d (%s)", errno, strerror(errno));
-    }
-}
-
-void log_status(BypassStatus status) {
-    switch(status) {
-        case BypassStatus_OK: LOG(@"Status: OK"); break;
-        case BypassStatus_UnityNotFound: LOG(@"Status: Unity not found"); break;
-        case BypassStatus_HookFailed: LOG(@"Status: Hook failed"); break;
-        case BypassStatus_InvalidAddress: LOG(@"Status: Invalid address"); break;
-        case BypassStatus_AlreadyInitialized: LOG(@"Status: Already initialized"); break;
-    }
-}
-
-uintptr_t get_unity_base() {
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+static BOOL find_engine_image(void) {
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
         const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, "UnityFramework")) {
-            const struct mach_header *header = _dyld_get_image_header(i);
-            if (header) {
-                uintptr_t runtime_header = (uintptr_t)header;
-                LOG(@"UnityFramework runtime header: 0x%lx", runtime_header);
-                return runtime_header;
+        if (!name) continue;
+        if (strstr(name, "UnityFramework") != NULL) {
+            g_EngineHeader = _dyld_get_image_header(i);
+            g_EngineSlide = _dyld_get_image_vmaddr_slide(i);
+            return g_EngineHeader != NULL;
+        }
+    }
+    return NO;
+}
+
+static uintptr_t get_engine_base(void) {
+    return (uintptr_t)g_EngineHeader;
+}
+
+// ==========================================
+// РЕЗОЛВ АДРЕСА ПО ИМЕНИ СИМВОЛА (LC_SYMTAB)
+// ==========================================
+static uintptr_t resolve_symbol_by_name(const char *symbol_name) {
+    if (!g_EngineHeader || !symbol_name) return 0;
+    if (g_EngineHeader->magic != MH_MAGIC_64 && g_EngineHeader->magic != MH_CIGAM_64) {
+        return 0;
+    }
+
+    const struct mach_header_64 *header64 = (const struct mach_header_64 *)g_EngineHeader;
+    uintptr_t cur = (uintptr_t)header64 + sizeof(struct mach_header_64);
+
+    struct symtab_command *symtab_cmd = NULL;
+    struct segment_command_64 *linkedit_seg = NULL;
+
+    for (uint32_t i = 0; i < header64->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)cur;
+        if (lc->cmdsize == 0 || lc->cmdsize > 0x10000) {
+            break;
+        }
+        if (lc->cmd == LC_SEGMENT_64) {
+            struct segment_command_64 *seg = (struct segment_command_64 *)lc;
+            if (strncmp(seg->segname, SEG_LINKEDIT, sizeof(seg->segname)) == 0) {
+                linkedit_seg = seg;
             }
+        } else if (lc->cmd == LC_SYMTAB) {
+            symtab_cmd = (struct symtab_command *)lc;
+        }
+        cur += lc->cmdsize;
+    }
+
+    if (!symtab_cmd || !linkedit_seg) return 0;
+
+    uintptr_t linkedit_base = (uintptr_t)g_EngineSlide + linkedit_seg->vmaddr - linkedit_seg->fileoff;
+    const struct nlist_64 *symtab = (const struct nlist_64 *)(linkedit_base + symtab_cmd->symoff);
+    const char *strtab = (const char *)(linkedit_base + symtab_cmd->stroff);
+
+    for (uint32_t i = 0; i < symtab_cmd->nsyms; i++) {
+        const struct nlist_64 *entry = &symtab[i];
+        if (entry->n_un.n_strx == 0) continue;
+        if ((entry->n_type & N_STAB) != 0) continue;
+        if ((entry->n_type & N_TYPE) != N_SECT) continue;
+        const char *name = strtab + entry->n_un.n_strx;
+        if (strcmp(name, symbol_name) == 0) {
+            return (uintptr_t)(entry->n_value + g_EngineSlide);
         }
     }
     return 0;
 }
 
 // ==========================================
-// ХУК НА applicationDidBecomeActive: (offset 0xFB90)
+// БЕЗОПАСНОЕ ЧТЕНИЕ ПАМЯТИ
 // ==========================================
-static void (*orig_applicationDidBecomeActive)(id self, SEL _cmd, UIApplication *application) = NULL;
-
-static void hook_applicationDidBecomeActive(id self, SEL _cmd, UIApplication *application) {
-    LOG(@"applicationDidBecomeActive called (via DobbyHook)");
-    log_to_file("APP_DID_BECOME_ACTIVE_CALLED");
-    if (orig_applicationDidBecomeActive) {
-        orig_applicationDidBecomeActive(self, _cmd, application);
-    }
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!g_BypassInitialized) setup_bypass();
-        });
-    });
+static BOOL safe_read_memory(mach_vm_address_t address, void *outBuf, mach_vm_size_t size) {
+    mach_vm_size_t outSize = 0;
+    kern_return_t kr = mach_vm_read_overwrite(mach_task_self(),
+                                               address,
+                                               size,
+                                               (mach_vm_address_t)outBuf,
+                                               &outSize);
+    return (kr == KERN_SUCCESS && outSize == size);
 }
 
 // ==========================================
-// ЗАГЛУШКИ ДЛЯ 13 ФУНКЦИЙ ЗАЩИТЫ + host_report
+// HANDLERS
 // ==========================================
-static void (*orig_jailbroken)() = NULL;
-static void (*orig_tweaks)() = NULL;
-static void (*orig_spot)() = NULL;
-static void (*orig_hashes)() = NULL;
-static void (*orig_images)() = NULL;
-static void (*orig_intruders)() = NULL;
-static void (*orig_manifest_reset)() = NULL;
-static void (*orig_manifest_add)() = NULL;
-static void (*orig_dptr)() = NULL;
-static void (*orig_bundle_images)() = NULL;
-static void (*orig_runtime)() = NULL;
-static void (*orig_methods_allowed)() = NULL;
-static void (*orig_methods)(void*) = NULL;
-static void (*orig_host_report)(const char*, const char*) = NULL;
+static void (*orig_handler_jailbroken)() = NULL;
+static void (*orig_handler_tweaks)() = NULL;
+static void (*orig_handler_spot)() = NULL;
+static void (*orig_handler_hashes)() = NULL;
+static void (*orig_handler_images)() = NULL;
+static void (*orig_handler_intruders)() = NULL;
+static void (*orig_handler_manifest_reset)() = NULL;
+static void (*orig_handler_manifest_add)() = NULL;
+static void (*orig_handler_dptr)() = NULL;
+static void (*orig_handler_bundle_images)() = NULL;
+static void (*orig_handler_runtime)() = NULL;
+static void (*orig_handler_methods_allowed)() = NULL;
+static void (*orig_handler_methods)(void*) = NULL;
+static void (*orig_handler_host_report)(const char*, const char*) = NULL;
 
-static void hook_jailbroken() { LOG(@"_sr_checks_jailbroken blocked"); }
-static void hook_tweaks() { LOG(@"_sr_checks_tweaks blocked"); }
-static void hook_spot() { LOG(@"_sr_checks_spot blocked"); }
-static void hook_hashes() { LOG(@"_sr_checks_hashes blocked"); }
-static void hook_images() { LOG(@"_sr_checks_images blocked"); }
-static void hook_intruders() { LOG(@"_sr_checks_intruders blocked"); }
-static void hook_manifest_reset() { LOG(@"_sr_checks_manifest_reset blocked"); }
-static void hook_manifest_add() { LOG(@"_sr_checks_manifest_add blocked"); }
-static void hook_dptr() { LOG(@"_sr_checks_dptr blocked"); }
-static void hook_bundle_images() { LOG(@"_sr_checks_bundle_images blocked"); }
-static void hook_runtime() { LOG(@"_sr_checks_runtime blocked"); }
-static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked"); }
+static void handler_jailbroken() { LOG(@"handler_jailbroken blocked"); }
+static void handler_tweaks() { LOG(@"handler_tweaks blocked"); }
+static void handler_spot() { LOG(@"handler_spot blocked"); }
+static void handler_hashes() { LOG(@"handler_hashes blocked"); }
+static void handler_images() { LOG(@"handler_images blocked"); }
+static void handler_intruders() { LOG(@"handler_intruders blocked"); }
+static void handler_manifest_reset() { LOG(@"handler_manifest_reset blocked"); }
+static void handler_manifest_add() { LOG(@"handler_manifest_add blocked"); }
+static void handler_dptr() { LOG(@"handler_dptr blocked"); }
+static void handler_bundle_images() { LOG(@"handler_bundle_images blocked"); }
+static void handler_runtime() { LOG(@"handler_runtime blocked"); }
+static void handler_methods_allowed() { LOG(@"handler_methods_allowed blocked"); }
 
-static void hook_methods(void* context) {
-    LOG(@"_sr_checks_methods called");
-    if (orig_methods) orig_methods(context);
+static void handler_methods(void* context) {
+    LOG(@"handler_methods called");
+    if (orig_handler_methods) orig_handler_methods(context);
 }
 
-static void hook_host_report(const char* type, const char* detail) {
-    LOG(@"host_report blocked (type=%s)", type ? type : "null");
+static void handler_host_report(const char* type, const char* detail) {
+    (void)detail;
+    LOG(@"handler_host_report blocked (type=%s)", type ? type : "null");
 }
 
-bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
-    if (!base || !offset) { LOG(@"Hook %s: invalid base/offset", name); return false; }
-    uintptr_t target = base + offset;
-    if (target < 0x100000000) { LOG(@"Hook %s: address too low (0x%lx)", name, target); return false; }
-    int result = DobbyHook((void*)target, replacement, original);
-    if (result == 0) { LOG(@"Hook %s: SUCCESS", name); return true; }
-    else { LOG(@"Hook %s: FAILED (code %d)", name, result); return false; }
-}
-
-struct HookDef {
-    const char* name;
-    uintptr_t offset;
+typedef struct {
+    const char* label;
+    const char* symbol_name;
+    uintptr_t fallback_offset;
     void* replacement;
     void** original;
+} HandlerDef;
+
+static HandlerDef g_Handlers[] = {
+    {"handler_jailbroken",       "_sr_checks_jailbroken",       0x20FF40, (void*)handler_jailbroken,       (void**)&orig_handler_jailbroken},
+    {"handler_tweaks",           "_sr_checks_tweaks",           0x210070, (void*)handler_tweaks,           (void**)&orig_handler_tweaks},
+    {"handler_spot",             "_sr_checks_spot",             0x210550, (void*)handler_spot,             (void**)&orig_handler_spot},
+    {"handler_hashes",           "_sr_checks_hashes",           0x210668, (void*)handler_hashes,           (void**)&orig_handler_hashes},
+    {"handler_images",           "_sr_checks_images",           0x210D3C, (void*)handler_images,           (void**)&orig_handler_images},
+    {"handler_intruders",        "_sr_checks_intruders",        0x211040, (void*)handler_intruders,        (void**)&orig_handler_intruders},
+    {"handler_manifest_reset",   "_sr_checks_manifest_reset",   0x211B8C, (void*)handler_manifest_reset,   (void**)&orig_handler_manifest_reset},
+    {"handler_manifest_add",     "_sr_checks_manifest_add",     0x211BC0, (void*)handler_manifest_add,     (void**)&orig_handler_manifest_add},
+    {"handler_dptr",             "_sr_checks_dptr",             0x2122B0, (void*)handler_dptr,             (void**)&orig_handler_dptr},
+    {"handler_bundle_images",    "_sr_checks_bundle_images",    0x2127D8, (void*)handler_bundle_images,    (void**)&orig_handler_bundle_images},
+    {"handler_runtime",          "_sr_checks_runtime",          0x212A98, (void*)handler_runtime,          (void**)&orig_handler_runtime},
+    {"handler_methods_allowed",  "_sr_checks_methods_allowed",  0x212EB8, (void*)handler_methods_allowed,  (void**)&orig_handler_methods_allowed},
+    {"handler_methods",          "_sr_checks_methods",          0x212FD8, (void*)handler_methods,          (void**)&orig_handler_methods},
+    {"handler_host_report",      "__ZL11host_reportPKcS0_",     0x20F134, (void*)handler_host_report,      (void**)&orig_handler_host_report},
 };
 
-static HookDef g_Hooks[] = {
-    {"_sr_checks_jailbroken", 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken},
-    {"_sr_checks_tweaks", 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks},
-    {"_sr_checks_spot", 0x210550, (void*)hook_spot, (void**)&orig_spot},
-    {"_sr_checks_hashes", 0x210668, (void*)hook_hashes, (void**)&orig_hashes},
-    {"_sr_checks_images", 0x210D3C, (void*)hook_images, (void**)&orig_images},
-    {"_sr_checks_intruders", 0x211040, (void*)hook_intruders, (void**)&orig_intruders},
-    {"_sr_checks_manifest_reset", 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset},
-    {"_sr_checks_manifest_add", 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add},
-    {"_sr_checks_dptr", 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr},
-    {"_sr_checks_bundle_images", 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images},
-    {"_sr_checks_runtime", 0x212A98, (void*)hook_runtime, (void**)&orig_runtime},
-    {"_sr_checks_methods_allowed", 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed},
-    {"_sr_checks_methods", 0x212FD8, (void*)hook_methods, (void**)&orig_methods},
-    {"host_report", 0x20F134, (void*)hook_host_report, (void**)&orig_host_report},
-};
+static bool safe_attach(const HandlerDef *h, uintptr_t base) {
+    if (!base) return false;
 
-BypassStatus setup_bypass() {
-    log_to_file("SETUP_BYPASS_CALLED");
-    @synchronized([NSObject class]) {
-        if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); return BypassStatus_AlreadyInitialized; }
-    }
-    uintptr_t base = get_unity_base();
-    if (!base) {
-        @synchronized([NSObject class]) { g_LastStatus = BypassStatus_UnityNotFound; }
-        log_status(BypassStatus_UnityNotFound);
-        log_to_file("SETUP_BYPASS_UNITY_NOT_FOUND");
-        return BypassStatus_UnityNotFound;
+    char logbuf[320];
+    uintptr_t target = 0;
+    const char *source = "none";
+
+    uintptr_t bySymbol = resolve_symbol_by_name(h->symbol_name);
+    if (bySymbol) {
+        target = bySymbol;
+        source = "symbol";
+    } else if (h->fallback_offset) {
+        target = base + h->fallback_offset;
+        source = "offset-fallback";
     }
 
-    // Сначала ставим хук на applicationDidBecomeActive (0xFB90)
-    safe_hook("applicationDidBecomeActive", base, 0xFB90, (void*)hook_applicationDidBecomeActive, (void**)&orig_applicationDidBecomeActive);
-
-    int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
-    @synchronized([NSObject class]) {
-        g_HookError[0] = '\0';
-        g_FailedHookCount = 0;
-        g_AttemptedHookCount = 0;
-        g_HookSetupCompleted = NO;
+    if (!target) {
+        snprintf(logbuf, sizeof(logbuf), "ATTACH %s: NOT RESOLVED (symbol missing and no offset)", h->label);
+        log_to_file_sync(logbuf);
+        return false;
     }
-    log_to_file("HOOK_SETUP_STARTED");
 
-    dispatch_queue_t hookQueue = dispatch_queue_create("com.drop.hooks", DISPATCH_QUEUE_SERIAL);
+    snprintf(logbuf, sizeof(logbuf), "ATTACH %s: source=%s target=0x%lx", h->label, source, (unsigned long)target);
+    log_to_file_sync(logbuf);
 
-    for (int i = 0; i < count; i++) {
-        dispatch_async(hookQueue, ^{
-            char logbuf[160];
-            snprintf(logbuf, sizeof(logbuf), "HOOK_ATTEMPT_STARTED index=%d name=%s", i, g_Hooks[i].name);
-            log_to_file(logbuf);
-
-            BOOL success = safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original);
-            @synchronized([NSObject class]) {
-                if (!success) {
-                    g_FailedHookCount++;
-                    char buf[128];
-                    snprintf(buf, sizeof(buf), "%s; ", g_Hooks[i].name);
-                    strncat(g_HookError, buf, sizeof(g_HookError) - strlen(g_HookError) - 1);
-                }
-                g_AttemptedHookCount++;
-                snprintf(logbuf, sizeof(logbuf), "HOOK_COUNTERS attempted=%d failed=%d", g_AttemptedHookCount, g_FailedHookCount);
-                log_to_file(logbuf);
-
-                if (g_AttemptedHookCount == count) {
-                    log_to_file("HOOK_FINALIZATION_STARTED");
-                    g_BypassInitialized = (g_FailedHookCount == 0);
-                    g_LastStatus = (g_FailedHookCount == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
-                    g_HookSetupCompleted = YES;
-                    log_status(g_LastStatus);
-                    snprintf(logbuf, sizeof(logbuf), "HOOK_FINALIZATION_FINISHED initialized=%d failed=%d", g_BypassInitialized, g_FailedHookCount);
-                    log_to_file(logbuf);
-                }
-            }
-        });
+    uint8_t bytes[16] = {0};
+    if (!safe_read_memory((mach_vm_address_t)target, bytes, sizeof(bytes))) {
+        snprintf(logbuf, sizeof(logbuf), "ATTACH %s: UNREADABLE MEMORY at 0x%lx, skip", h->label, (unsigned long)target);
+        log_to_file_sync(logbuf);
+        return false;
     }
-    return BypassStatus_OK;
+
+    char hexbuf[64] = {0};
+    size_t pos = 0;
+    for (int i = 0; i < 16 && pos + 3 < sizeof(hexbuf); i++) {
+        pos += snprintf(hexbuf + pos, sizeof(hexbuf) - pos, "%02x ", bytes[i]);
+    }
+    snprintf(logbuf, sizeof(logbuf), "ATTACH %s: bytes=%s", h->label, hexbuf);
+    log_to_file_sync(logbuf);
+
+    int result = DobbyHook((void*)target, h->replacement, h->original);
+    snprintf(logbuf, sizeof(logbuf), "ATTACH %s: result=%d", h->label, result);
+    log_to_file_sync(logbuf);
+
+    return result == 0;
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА
+// УСТАНОВКА ХУКОВ
+// ==========================================
+static void setup_engine_async(uintptr_t base, int count) {
+    for (int i = 0; i < count; i++) {
+        dispatch_async(g_EngineQueue, ^{
+            const HandlerDef *h = &g_Handlers[i];
+            BOOL success = safe_attach(h, base);
+
+            [g_StateLock lock];
+            if (!success) {
+                g_EngineState.failed++;
+                size_t used = strlen(g_EngineState.error);
+                size_t room = sizeof(g_EngineState.error) - used - 1;
+                if (room > 0) {
+                    strncat(g_EngineState.error, h->label, room);
+                    strncat(g_EngineState.error, "; ", sizeof(g_EngineState.error) - strlen(g_EngineState.error) - 1);
+                }
+            }
+            g_EngineState.attempted++;
+            BOOL done = (g_EngineState.attempted == count);
+            int fail = g_EngineState.failed;
+            if (done) {
+                g_EngineState.initialized = (fail == 0);
+                g_EngineState.setupCompleted = YES;
+                g_EngineState.status = (fail == 0) ? EngineStatus_OK : EngineStatus_Failed;
+            }
+            [g_StateLock unlock];
+
+            if (done) LOG(@"Hooks finalized: attempted=%d failed=%d", count, fail);
+        });
+    }
+}
+
+// ==========================================
+// ENGINE SETUP
+// ==========================================
+EngineStatus setup_engine(void) {
+    [g_StateLock lock];
+    if (g_EngineState.status == EngineStatus_Initializing || g_EngineState.status == EngineStatus_OK) {
+        EngineStatus current = g_EngineState.status;
+        [g_StateLock unlock];
+        return current;
+    }
+    g_EngineState.status = EngineStatus_Initializing;
+    g_EngineState.initialized = NO;
+    g_EngineState.setupCompleted = NO;
+    g_EngineState.attempted = 0;
+    g_EngineState.failed = 0;
+    g_EngineState.error[0] = '\0';
+    [g_StateLock unlock];
+
+    if (!find_engine_image()) {
+        [g_StateLock lock];
+        g_EngineState.status = EngineStatus_UnityNotFound;
+        [g_StateLock unlock];
+        log_to_file("UNITY_FRAMEWORK_NOT_FOUND");
+        return EngineStatus_UnityNotFound;
+    }
+
+    uintptr_t base = get_engine_base();
+    int count = sizeof(g_Handlers) / sizeof(g_Handlers[0]);
+    if (count == 0) {
+        [g_StateLock lock];
+        g_EngineState.initialized = YES;
+        g_EngineState.setupCompleted = YES;
+        g_EngineState.status = EngineStatus_OK;
+        [g_StateLock unlock];
+        return EngineStatus_OK;
+    }
+
+    setup_engine_async(base, count);
+    return EngineStatus_Initializing;
+}
+
+// ==========================================
+// LEON BUTTON
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
+@property (nonatomic, weak) UIWindow *window;
 + (instancetype)sharedInstance;
-- (void)createInWindow:(UIWindow*)window;
+- (void)createInWindow:(UIWindow *)window;
 @end
 
 @implementation LeonButton
@@ -237,68 +385,113 @@ BypassStatus setup_bypass() {
     dispatch_once(&onceToken, ^{ instance = [[LeonButton alloc] init]; });
     return instance;
 }
-- (void)createInWindow:(UIWindow*)window {
-    if (self.button) { [window bringSubviewToFront:self.button]; return; }
-    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
+- (void)createInWindow:(UIWindow *)window {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self createInWindow:window]; });
+        return;
+    }
+    if (!window || !window.rootViewController) return;
+    if (self.button && self.window == window) { [window bringSubviewToFront:self.button]; return; }
+    if (self.button) { [self.button removeFromSuperview]; self.button = nil; }
+    self.window = window;
     CGFloat size = 60.0;
-    CGFloat screenWidth = window.bounds.size.width;
-    CGFloat screenHeight = window.bounds.size.height;
-    CGFloat safeTop = 0;
-    if (@available(iOS 11.0, *)) safeTop = window.safeAreaInsets.top;
-    self.button.frame = CGRectMake(screenWidth - size - 20, screenHeight / 2 + safeTop, size, size);
-    NSData *data = [[NSData alloc] initWithBase64EncodedString:LEON_BASE64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
-    UIImage *img = data ? [UIImage imageWithData:data] : nil;
-    if (img) [self.button setImage:img forState:UIControlStateNormal];
-    else { LOG(@"Leon image failed to load!"); [self.button setTitle:@"L" forState:UIControlStateNormal]; self.button.backgroundColor = [UIColor purpleColor]; }
+    CGRect bounds = window.bounds;
+    CGFloat safeTop = window.safeAreaInsets.top;
+    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.button.frame = CGRectMake(CGRectGetWidth(bounds) - size - 20, CGRectGetHeight(bounds) / 2 + safeTop, size, size);
+    self.button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    NSData *imageData = [[NSData alloc] initWithBase64EncodedString:LEON_BASE64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
+    if (image) [self.button setImage:image forState:UIControlStateNormal];
+    else { [self.button setTitle:@"L" forState:UIControlStateNormal]; self.button.backgroundColor = UIColor.purpleColor; }
+    self.button.layer.cornerRadius = size / 2;
+    self.button.clipsToBounds = YES;
+    [self.button addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
     UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
-    pan.cancelsTouchesInView = NO;
     [self.button addGestureRecognizer:pan];
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(handleTap:)];
-    tap.cancelsTouchesInView = NO;
-    [self.button addGestureRecognizer:tap];
     [window addSubview:self.button];
     [window bringSubviewToFront:self.button];
 }
-- (void)handlePan:(UIPanGestureRecognizer*)pan {
-    UIView *v = pan.view;
-    CGPoint translation = [pan translationInView:v.superview];
-    CGPoint newCenter = CGPointMake(v.center.x + translation.x, v.center.y + translation.y);
-    CGFloat hw = v.bounds.size.width / 2;
-    CGFloat hh = v.bounds.size.height / 2;
-    CGFloat maxX = v.superview.bounds.size.width - hw;
-    CGFloat maxY = v.superview.bounds.size.height - hh;
-    newCenter.x = MAX(hw, MIN(maxX, newCenter.x));
-    newCenter.y = MAX(hh, MIN(maxY, newCenter.y));
-    v.center = newCenter;
-    [pan setTranslation:CGPointZero inView:v.superview];
-}
-- (void)handleTap:(UITapGestureRecognizer*)tap {
+- (void)handleTap {
     Class menuClass = NSClassFromString(@"Menu");
-    if (menuClass && [menuClass respondsToSelector:@selector(showMenu:)]) {
-        [menuClass performSelector:@selector(showMenu:) withObject:nil];
-    } else { LOG(@"Menu class not found!"); }
+    SEL selector = NSSelectorFromString(@"showMenu:");
+    if (menuClass && [menuClass respondsToSelector:selector]) {
+        [menuClass performSelectorOnMainThread:selector withObject:nil waitUntilDone:NO];
+    }
+}
+- (void)handlePan:(UIPanGestureRecognizer *)gesture {
+    UIView *view = gesture.view;
+    UIView *superview = view.superview;
+    if (!superview) return;
+    CGPoint translation = [gesture translationInView:superview];
+    CGPoint center = view.center;
+    center.x += translation.x;
+    center.y += translation.y;
+    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
+    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
+    center.x = MAX(halfWidth, MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x));
+    center.y = MAX(halfHeight, MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y));
+    view.center = center;
+    [gesture setTranslation:CGPointZero inView:superview];
 }
 @end
 
 // ==========================================
-// ЗАПУСК
+// INITIALIZATION
+// ==========================================
+static void initialize_engine_objects(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        g_StateLock = [[NSLock alloc] init];
+        g_EngineQueue = dispatch_queue_create("com.drop.engine", DISPATCH_QUEUE_SERIAL);
+        init_logger();
+        log_to_file("ENGINE_OBJECTS_INITIALIZED");
+    });
+}
+
+static void schedule_engine_setup(NSUInteger attempt) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [g_StateLock lock];
+        BOOL initialized = g_EngineState.initialized;
+        [g_StateLock unlock];
+        if (initialized) return;
+        EngineStatus result = setup_engine();
+        if (result == EngineStatus_UnityNotFound && attempt + 1 < 10) {
+            schedule_engine_setup(attempt + 1);
+        }
+    });
+}
+
+// ==========================================
+// LOGOS HOOKS
 // ==========================================
 %ctor {
-    NSLog(@"[333] TWEAK LOADED");
-    log_to_file("TWEAK_LOADED");
-    // Ставим хук на applicationDidBecomeActive сразу (по offset 0xFB90)
-    uintptr_t base = get_unity_base();
-    if (base) {
-        safe_hook("applicationDidBecomeActive", base, 0xFB90, (void*)hook_applicationDidBecomeActive, (void**)&orig_applicationDidBecomeActive);
-        log_to_file("APP_DID_BECOME_ACTIVE_HOOKED");
+    @autoreleasepool {
+        initialize_engine_objects();
+        LOG(@"TWEAK LOADED");
+        log_to_file("TWEAK_LOADED");
     }
 }
+
+%hook UnityAppController
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    %orig;
+    log_to_file("APPLICATION_DID_BECOME_ACTIVE");
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        schedule_engine_setup(0);
+    });
+}
+%end
 
 %hook UIWindow
 - (void)makeKeyAndVisible {
     %orig;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [[LeonButton sharedInstance] createInWindow:self];
+    UIWindow *window = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (window && window.rootViewController && window.isKeyWindow) {
+            [[LeonButton sharedInstance] createInWindow:window];
+        }
     });
 }
 %end
