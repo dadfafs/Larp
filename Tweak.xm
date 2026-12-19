@@ -22,9 +22,9 @@ static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BOOL g_BypassInitialized = NO;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
-// НОВОЕ: глобальный статус проверки (читается из 0x41C8C58)
-static uint32_t g_LastMethodsStatus = 0xFFFFFFFF; // 0xFFFFFFFF = ещё не вызывалась
-static BOOL g_MethodsStatusValid = NO;
+// ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДЛЯ ИНДИКАТОРА (видны из Menu.mm)
+BOOL g_MethodsStatusValid = NO;
+uint32_t g_LastMethodsStatus = 0xFFFFFFFF;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -85,10 +85,8 @@ static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked");
 // Хук на _sr_checks_methods: вызываем оригинал и читаем глобальную переменную
 static void hook_methods(void* context) {
     LOG(@"_sr_checks_methods called");
-    // Вызываем оригинал, чтобы функция выполнила свою работу (и записала статус в 0x41C8C58)
     if (orig_methods) orig_methods(context);
     
-    // Читаем глобальную переменную 0x41C8C58 (относительно базы Unity)
     uintptr_t base = get_unity_base();
     if (base) {
         uint32_t status = *(uint32_t*)(base + 0x41C8C58);
