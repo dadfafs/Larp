@@ -8,7 +8,6 @@ TWEAK_NAME = 333
 333_FILES = Tweak.xm Menu.mm imgui.cpp imgui_draw.cpp imgui_tables.cpp imgui_widgets.cpp imgui_impl_metal.mm
 
 333_USE_SUBSTRATE = 0
-333_OBJ_FILES = libdobby.a
 
 333_CFLAGS = -fobjc-arc -I. -Wno-everything
 333_CCFLAGS = -std=c++11 -I. -Wno-everything
