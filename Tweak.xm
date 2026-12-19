@@ -21,7 +21,12 @@ typedef enum {
 
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
+
 BOOL g_BypassInitialized = NO;
+
+// Для отображения ошибок в меню
+char g_HookError[512] = {0};
+int g_FailedHookCount = 0;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -82,16 +87,10 @@ static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked");
 static void hook_methods(void* context) {
     LOG(@"_sr_checks_methods called");
     if (orig_methods) orig_methods(context);
-    NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
-    FILE *f = fopen([logPath UTF8String], "a");
-    if (f) { fprintf(f, "_sr_checks_methods called\n"); fclose(f); }
 }
 
 static void hook_host_report(const char* type, const char* detail) {
     LOG(@"host_report blocked (type=%s)", type ? type : "null");
-    NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
-    FILE *f = fopen([logPath UTF8String], "a");
-    if (f) { fprintf(f, "host_report blocked\n"); fclose(f); }
 }
 
 bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
@@ -103,7 +102,6 @@ bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replace
     else { LOG(@"Hook %s: FAILED (code %d)", name, result); return false; }
 }
 
-// Глобальный массив хуков (вынесен из функции, чтобы block мог его захватить)
 struct HookDef {
     const char* name;
     uintptr_t offset;
@@ -135,12 +133,18 @@ BypassStatus setup_bypass() {
     if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
 
     int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
+    g_HookError[0] = '\0';
+    g_FailedHookCount = 0;
 
     __block int failed = 0;
     for (int i = 0; i < count; i++) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             if (!safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original)) {
                 failed++;
+                g_FailedHookCount++;
+                char buf[128];
+                snprintf(buf, sizeof(buf), "%s; ", g_Hooks[i].name);
+                strncat(g_HookError, buf, sizeof(g_HookError) - strlen(g_HookError) - 1);
             }
             if (i == count - 1) {
                 g_BypassInitialized = (failed == 0);
@@ -154,7 +158,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА (без изменений)
+// КНОПКА ЛЕОНА
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
