@@ -5,9 +5,8 @@
 #import "imgui_impl_metal.h"
 #include <math.h>
 
-// Внешние переменные из Tweak.xm
-extern BOOL g_MethodsStatusValid;
-extern uint32_t g_LastMethodsStatus;
+// Внешняя глобальная переменная из Tweak.xm
+extern BOOL g_BypassInitialized;
 
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -125,6 +124,14 @@ void setupMenu() {}
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
             ImGui::Unindent(10.0f);
+
+            // ИНДИКАТОР В МЕНЮ (зелёный/красный, без серого)
+            {
+                ImVec2 pos = ImVec2(p.x + size.x - 20, p.y + 20);
+                ImU32 color = g_BypassInitialized ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
+                drawList->AddCircleFilled(pos, 6.0f, color);
+            }
+
             ImGui::End();
         }
 
@@ -132,17 +139,6 @@ void setupMenu() {}
             ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
             bgDrawList->AddCircle(center, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
-        }
-
-        // ИНДИКАТОР СТАТУСА (кружок в правом верхнем углу)
-        {
-            ImDrawList* dl = ImGui::GetBackgroundDrawList();
-            ImVec2 pos = ImVec2(io.DisplaySize.x - 30, 30);
-            ImU32 color = IM_COL32(128, 128, 128, 255); // серый (не вызывалась)
-            if (g_MethodsStatusValid) {
-                color = (g_LastMethodsStatus == 0) ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
-            }
-            dl->AddCircleFilled(pos, 10.0f, color);
         }
 
         ImGui::Render();
