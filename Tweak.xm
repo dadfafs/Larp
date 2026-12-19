@@ -37,16 +37,16 @@ void log_status(BypassStatus status) {
     }
 }
 
+// ИСПРАВЛЕНО: возвращаем только _dyld_get_image_header(i) (runtime-адрес заголовка, уже с ASLR)
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
         if (name && strstr(name, "UnityFramework")) {
             const struct mach_header *header = _dyld_get_image_header(i);
-            intptr_t slide = _dyld_get_image_vmaddr_slide(i);
             if (header) {
-                uintptr_t base = (uintptr_t)header + slide;
-                LOG(@"Unity base found at: 0x%lx", base);
-                return base;
+                uintptr_t runtime_header = (uintptr_t)header;
+                LOG(@"UnityFramework runtime header: 0x%lx", runtime_header);
+                return runtime_header;
             }
         }
     }
@@ -95,7 +95,6 @@ static void hook_methods(void* context) {
         g_MethodsStatusValid = YES;
         LOG(@"_sr_checks_methods status: %u", status);
         
-        // Лог в файл (NSTemporaryDirectory — доступно через «Файлы»)
         NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
         FILE *f = fopen([logPath UTF8String], "a");
         if (f) {
