@@ -5,8 +5,9 @@
 #import "imgui_impl_metal.h"
 #include <math.h>
 
-// Внешняя глобальная переменная из Tweak.xm
 extern BOOL g_BypassInitialized;
+extern char g_HookError[512];
+extern int g_FailedHookCount;
 
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -123,9 +124,17 @@ void setupMenu() {}
                 ImGui::SliderFloat("Radius", &fov_radius, 10.0f, 100.0f, "%.0f px");
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
+
+            // Окно с ошибкой (если не все хуки встали)
+            if (!g_BypassInitialized && g_FailedHookCount > 0) {
+                ImGui::Separator();
+                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook failed (%d):", g_FailedHookCount);
+                ImGui::TextWrapped("%s", g_HookError);
+            }
+
             ImGui::Unindent(10.0f);
 
-            // ИНДИКАТОР В МЕНЮ (зелёный/красный, без серого)
+            // ИНДИКАТОР В МЕНЮ (зелёный/красный)
             {
                 ImVec2 pos = ImVec2(p.x + size.x - 20, p.y + 20);
                 ImU32 color = g_BypassInitialized ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
