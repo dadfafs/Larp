@@ -22,10 +22,17 @@ typedef enum {
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
+// Глобальные переменные (видны из Menu.mm через extern)
 BOOL g_BypassInitialized = NO;
 char g_HookError[512] = {0};
 int g_FailedHookCount = 0;
 int g_AttemptedHookCount = 0;
+BOOL g_HookSetupCompleted = NO;
+
+void log_to_file(const char* msg) {
+    FILE *f = fopen("/tmp/333.log", "a");
+    if (f) { fprintf(f, "%s\n", msg); fclose(f); }
+}
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -126,39 +133,50 @@ static HookDef g_Hooks[] = {
 };
 
 BypassStatus setup_bypass() {
-    pthread_mutex_lock(&g_StateMutex);
-    if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); pthread_mutex_unlock(&g_StateMutex); return BypassStatus_AlreadyInitialized; }
+    @synchronized([NSObject class]) {
+        if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); return BypassStatus_AlreadyInitialized; }
+    }
     uintptr_t base = get_unity_base();
-    if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
+    if (!base) { @synchronized([NSObject class]) { g_LastStatus = BypassStatus_UnityNotFound; } log_status(BypassStatus_UnityNotFound); return BypassStatus_UnityNotFound; }
 
     int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
-    g_HookError[0] = '\0';
-    g_FailedHookCount = 0;
-    g_AttemptedHookCount = 0;
+    @synchronized([NSObject class]) {
+        g_HookError[0] = '\0';
+        g_FailedHookCount = 0;
+        g_AttemptedHookCount = 0;
+        g_HookSetupCompleted = NO;
+    }
+    log_to_file("HOOK_SETUP_STARTED");
 
-    // Отдельная serial queue для установки хуков
     dispatch_queue_t hookQueue = dispatch_queue_create("com.drop.hooks", DISPATCH_QUEUE_SERIAL);
-    LOG(@"HOOK_QUEUE_STARTED");
 
     for (int i = 0; i < count; i++) {
         dispatch_async(hookQueue, ^{
-            if (i == 0) LOG(@"HOOK_1_STARTED");
-            if (i == count - 1) LOG(@"HOOK_14_STARTED");
+            char logbuf[128];
+            snprintf(logbuf, sizeof(logbuf), "HOOK_ATTEMPT_STARTED index=%d name=%s", i, g_Hooks[i].name);
+            log_to_file(logbuf);
 
-            if (!safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original)) {
-                g_FailedHookCount++;
-                char buf[128];
-                snprintf(buf, sizeof(buf), "%s; ", g_Hooks[i].name);
-                strncat(g_HookError, buf, sizeof(g_HookError) - strlen(g_HookError) - 1);
-            }
-            g_AttemptedHookCount++;
+            BOOL success = safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original);
+            @synchronized([NSObject class]) {
+                if (!success) {
+                    g_FailedHookCount++;
+                    char buf[128];
+                    snprintf(buf, sizeof(buf), "%s; ", g_Hooks[i].name);
+                    strncat(g_HookError, buf, sizeof(g_HookError) - strlen(g_HookError) - 1);
+                }
+                g_AttemptedHookCount++;
+                snprintf(logbuf, sizeof(logbuf), "HOOK_COUNTERS attempted=%d failed=%d", g_AttemptedHookCount, g_FailedHookCount);
+                log_to_file(logbuf);
 
-            if (g_AttemptedHookCount == count) {
-                g_BypassInitialized = (g_FailedHookCount == 0);
-                g_LastStatus = (g_FailedHookCount == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
-                log_status(g_LastStatus);
-                LOG(@"ALL_HOOKS_COMPLETED (failed=%d)", g_FailedHookCount);
-                pthread_mutex_unlock(&g_StateMutex);
+                if (g_AttemptedHookCount == count) {
+                    log_to_file("HOOK_FINALIZATION_STARTED");
+                    g_BypassInitialized = (g_FailedHookCount == 0);
+                    g_LastStatus = (g_FailedHookCount == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
+                    g_HookSetupCompleted = YES;
+                    log_status(g_LastStatus);
+                    snprintf(logbuf, sizeof(logbuf), "HOOK_FINALIZATION_FINISHED initialized=%d failed=%d", g_BypassInitialized, g_FailedHookCount);
+                    log_to_file(logbuf);
+                }
             }
         });
     }
@@ -166,7 +184,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА (без изменений)
+// КНОПКА ЛЕОНА
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
