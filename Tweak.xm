@@ -5,6 +5,7 @@
 #import <dlfcn.h>
 #import <pthread.h>
 #import <stdio.h>
+#import <errno.h>
 #import "dobby.h"
 #import "Menu.h"
 #import "leon.h"
@@ -30,14 +31,18 @@ BOOL g_HookSetupCompleted = NO;
 
 void log_to_file(const char* msg) {
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSLog(@"[HookDiag] Documents: %@", documents ? documents : @"nil");
+    if (!documents) { NSLog(@"[HookDiag] Documents is nil!"); return; }
     NSString *logPath = [documents stringByAppendingPathComponent:@"333.log"];
+    NSLog(@"[HookDiag] Opening log at: %@", logPath);
     FILE *f = fopen([logPath fileSystemRepresentation], "a");
     if (f) {
         fprintf(f, "[HookDiag] %s\n", msg);
         fflush(f);
         fclose(f);
+        NSLog(@"[HookDiag] Wrote: %s", msg);
     } else {
-        NSLog(@"[HookDiag] Cannot open log: %@", logPath);
+        NSLog(@"[HookDiag] fopen failed: errno=%d (%s)", errno, strerror(errno));
     }
 }
 
@@ -258,11 +263,15 @@ BypassStatus setup_bypass() {
 // ==========================================
 // ЗАПУСК
 // ==========================================
-%ctor { }
+%ctor {
+    NSLog(@"[333] TWEAK LOADED");
+    log_to_file("TWEAK_LOADED");
+}
 
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     %orig;
+    NSLog(@"[333] applicationDidBecomeActive called");
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
