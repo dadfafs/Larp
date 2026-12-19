@@ -5,6 +5,10 @@
 #import "imgui_impl_metal.h"
 #include <math.h>
 
+// Внешние переменные из Tweak.xm
+extern BOOL g_MethodsStatusValid;
+extern uint32_t g_LastMethodsStatus;
+
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
@@ -14,7 +18,7 @@
 
 static bool show_wh = false;
 static bool show_aim = false;
-static bool show_fov = true; 
+static bool show_fov = true;
 static float fov_radius = 50.0f;
 static bool isMenuOpen = false;
 static Menu *sharedMenu = nil;
@@ -26,10 +30,7 @@ static Menu *sharedMenu = nil;
         [window addSubview:sharedMenu.view];
     }
     isMenuOpen = !isMenuOpen;
-    
-    // НИКОГДА не скрываем view! Только отключаем клики.
     sharedMenu.view.userInteractionEnabled = isMenuOpen;
-    
     UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
     for (UIView *v in window.subviews) {
         if ([v isKindOfClass:[UIButton class]]) [window bringSubviewToFront:v];
@@ -46,11 +47,9 @@ void setupMenu() {}
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
-        
         NSString *fontPath = [[NSBundle mainBundle] pathForResource:@"Samson" ofType:@"ttf"];
         if (fontPath) io.Fonts->AddFontFromFileTTF([fontPath UTF8String], 18.0f);
         else io.Fonts->AddFontDefault();
-
         ImGui::StyleColorsDark();
         ImGui_ImplMetal_Init(_device);
     }
@@ -89,26 +88,21 @@ void setupMenu() {}
         style.WindowRounding = 10.0f;
         style.FrameRounding = 5.0f;
         style.WindowBorderSize = 2.0f;
-        
         ImVec4 purple = ImVec4(0.6f, 0.2f, 1.0f, 1.0f);
         ImVec4 bgColor = ImVec4(0.05f, 0.0f, 0.1f, 0.95f);
-        
         style.Colors[ImGuiCol_WindowBg] = bgColor;
         style.Colors[ImGuiCol_Border] = purple;
         style.Colors[ImGuiCol_CheckMark] = purple;
         style.Colors[ImGuiCol_SliderGrab] = purple;
         style.Colors[ImGuiCol_FrameBg] = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
-        
-        // Рисуем меню ТОЛЬКО если isMenuOpen
+
         if (isMenuOpen) {
             ImGui::SetNextWindowSize(ImVec2(280, 200), ImGuiCond_FirstUseEver);
             ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
-
             ImDrawList* drawList = ImGui::GetWindowDrawList();
             ImVec2 p = ImGui::GetWindowPos();
             ImVec2 size = ImGui::GetWindowSize();
             float time = ImGui::GetTime();
-
             for (int i = 0; i < 3; i++) {
                 float offset = time * 1.5f + i * 1.0f;
                 ImVec2 prevPoint = ImVec2(p.x, p.y + size.y * 0.8f + sin(offset) * 15);
@@ -119,29 +113,36 @@ void setupMenu() {}
                     prevPoint = currentPoint;
                 }
             }
-
             ImGui::Dummy(ImVec2(0, 5));
             ImGui::Indent(10.0f);
             ImGui::TextColored(purple, "Standoff 2 Private");
             ImGui::Separator();
             ImGui::Checkbox("Wallhack", &show_wh);
             ImGui::Checkbox("Aimbot", &show_aim);
-            
             if (show_aim) {
                 ImGui::SetNextItemWidth(110);
                 ImGui::SliderFloat("Radius", &fov_radius, 10.0f, 100.0f, "%.0f px");
-                ImGui::Checkbox("Show FOV", &show_fov); 
+                ImGui::Checkbox("Show FOV", &show_fov);
             }
-            
             ImGui::Unindent(10.0f);
             ImGui::End();
         }
 
-        // Круг FOV рисуется ВСЕГДА, если включен Aimbot и Show FOV (даже если меню закрыто)
         if (show_aim && show_fov) {
             ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
             ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
             bgDrawList->AddCircle(center, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
+        }
+
+        // ИНДИКАТОР СТАТУСА (кружок в правом верхнем углу)
+        {
+            ImDrawList* dl = ImGui::GetBackgroundDrawList();
+            ImVec2 pos = ImVec2(io.DisplaySize.x - 30, 30);
+            ImU32 color = IM_COL32(128, 128, 128, 255); // серый (не вызывалась)
+            if (g_MethodsStatusValid) {
+                color = (g_LastMethodsStatus == 0) ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
+            }
+            dl->AddCircleFilled(pos, 10.0f, color);
         }
 
         ImGui::Render();
@@ -154,7 +155,7 @@ void setupMenu() {}
 }
 
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!isMenuOpen) return; 
+    if (!isMenuOpen) return;
     UITouch *t = touches.anyObject;
     ImGuiIO& io = ImGui::GetIO();
     io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
