@@ -5,6 +5,8 @@
 #import <mach-o/nlist.h>
 #import <mach/mach.h>
 #import <mach/vm_map.h>
+#import <mach/vm_region.h>
+#import <sys/types.h>
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
 #import <stdio.h>
@@ -93,6 +95,46 @@ static void log_to_file(const char *message) {
 }
 
 #define LOG(fmt, ...) NSLog(@"[333] " fmt, ##__VA_ARGS__)
+
+// ==========================================
+// ДИАГНОСТИКА: CODE SIGNATURE FLAGS / VM PROTECTION
+// ==========================================
+// csops не объявлен в публичных заголовках — рантайм-символ в libSystem,
+// доступен всегда на iOS без дополнительного линковки. Значения флагов
+// взяты из открытого XNU (bsd/sys/codesign.h), не вымышлены.
+extern int csops(pid_t pid, unsigned int ops, void *useraddr, size_t usersize);
+#define CS_OPS_STATUS 0
+#define CS_DEBUGGED   0x10000000
+
+static void log_cs_flags(void) {
+    uint32_t flags = 0;
+    int rc = csops(getpid(), CS_OPS_STATUS, &flags, sizeof(flags));
+    char buf[160];
+    snprintf(buf, sizeof(buf), "DIAG CSOPS rc=%d flags=0x%x CS_DEBUGGED=%d",
+             rc, flags, (flags & CS_DEBUGGED) != 0);
+    log_to_file_sync(buf);
+}
+
+static void log_region_protection(uintptr_t addr) {
+    vm_address_t region_addr = (vm_address_t)addr;
+    vm_size_t region_size = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t info_count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object_name;
+    kern_return_t kr = vm_region_64(mach_task_self(), &region_addr, &region_size,
+                                     VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info,
+                                     &info_count, &object_name);
+    char buf[192];
+    if (kr == KERN_SUCCESS) {
+        snprintf(buf, sizeof(buf),
+                 "DIAG REGION addr=0x%lx kr=%d region_start=0x%lx size=0x%lx prot=%d maxprot=%d",
+                 (unsigned long)addr, kr, (unsigned long)region_addr,
+                 (unsigned long)region_size, info.protection, info.max_protection);
+    } else {
+        snprintf(buf, sizeof(buf), "DIAG REGION addr=0x%lx kr=%d (vm_region_64 FAILED)", (unsigned long)addr, kr);
+    }
+    log_to_file_sync(buf);
+}
 
 // ==========================================
 // ПОИСК ОБРАЗА UnityFramework
@@ -287,6 +329,12 @@ static bool safe_attach(const HandlerDef *h, uintptr_t base) {
     snprintf(logbuf, sizeof(logbuf), "ATTACH %s: bytes=%s", h->label, hexbuf);
     log_to_file_sync(logbuf);
 
+    // DIAG: протекция страницы непосредственно перед патчем —
+    // если max_protection не включает VM_PROT_WRITE, маппинг hard-RX
+    // и DobbyHook не сможет сделать remap/mprotect вне зависимости
+    // от CS_DEBUGGED.
+    log_region_protection(target);
+
     int result = DobbyHook((void*)target, h->replacement, h->original);
     snprintf(logbuf, sizeof(logbuf), "ATTACH %s: result=%d", h->label, result);
     log_to_file_sync(logbuf);
@@ -345,6 +393,10 @@ EngineStatus setup_engine(void) {
     g_EngineState.failed = 0;
     g_EngineState.error[0] = '\0';
     [g_StateLock unlock];
+
+    // DIAG: один раз за запуск сетапа, до цикла хуков —
+    // показывает, стоит ли CS_DEBUGGED на процессе вообще.
+    log_cs_flags();
 
     if (!find_engine_image()) {
         [g_StateLock lock];
@@ -484,13 +536,6 @@ static void schedule_engine_setup(NSUInteger attempt) {
 // ==========================================
 // GATING ДЛЯ UnityAppController HOOK
 // ==========================================
-// %ctor у нас кастомный — Logos НЕ вставляет автоматический %init(),
-// поэтому без явного вызова ни один %hook не ставится вообще.
-// Хук UnityAppController инициализируется отдельно от базовой группы,
-// только когда класс UnityAppController реально зарегистрирован в
-// ObjC-рантайме (Unity 2019.3+: движок грузится из
-// UnityFramework.framework через [bundle load] уже после старта
-// процесса, то есть позже момента выполнения %ctor).
 static dispatch_once_t g_UnityHooksInitOnce;
 
 static void try_init_unity_hooks(void) {
@@ -500,12 +545,6 @@ static void try_init_unity_hooks(void) {
     });
 }
 
-// _dyld_register_func_for_add_image вызывает колбэк синхронно для уже
-// загруженных на момент регистрации образов и асинхронно для всех
-// последующих. В момент самого колбэка ObjC-классы нового образа могут
-// быть ещё не зарегистрированы рантаймом, поэтому проверка класса и
-// %init() отложены на следующий тик main queue, с одним запасным
-// повтором через 0.5с, если класс всё ещё не виден.
 static void unity_image_added(const struct mach_header *mh, intptr_t slide) {
     Dl_info info;
     if (dladdr(mh, &info) && info.dli_fname && strstr(info.dli_fname, "UnityFramework") != NULL) {
@@ -528,7 +567,6 @@ static void unity_image_added(const struct mach_header *mh, intptr_t slide) {
         LOG(@"TWEAK LOADED");
         log_to_file("TWEAK_LOADED");
 
-        // Базовая группа (UIWindow) — класс существует всегда, ставим сразу.
         %init();
 
         if (objc_getClass("UnityAppController")) {
