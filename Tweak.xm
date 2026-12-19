@@ -31,16 +31,13 @@ BOOL g_HookSetupCompleted = NO;
 
 void log_to_file(const char* msg) {
     NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSLog(@"[HookDiag] Documents: %@", documents ? documents : @"nil");
     if (!documents) { NSLog(@"[HookDiag] Documents is nil!"); return; }
     NSString *logPath = [documents stringByAppendingPathComponent:@"333.log"];
-    NSLog(@"[HookDiag] Opening log at: %@", logPath);
     FILE *f = fopen([logPath fileSystemRepresentation], "a");
     if (f) {
         fprintf(f, "[HookDiag] %s\n", msg);
         fflush(f);
         fclose(f);
-        NSLog(@"[HookDiag] Wrote: %s", msg);
     } else {
         NSLog(@"[HookDiag] fopen failed: errno=%d (%s)", errno, strerror(errno));
     }
@@ -69,6 +66,25 @@ uintptr_t get_unity_base() {
         }
     }
     return 0;
+}
+
+// ==========================================
+// ХУК НА applicationDidBecomeActive: (offset 0xFB90)
+// ==========================================
+static void (*orig_applicationDidBecomeActive)(id self, SEL _cmd, UIApplication *application) = NULL;
+
+static void hook_applicationDidBecomeActive(id self, SEL _cmd, UIApplication *application) {
+    LOG(@"applicationDidBecomeActive called (via DobbyHook)");
+    log_to_file("APP_DID_BECOME_ACTIVE_CALLED");
+    if (orig_applicationDidBecomeActive) {
+        orig_applicationDidBecomeActive(self, _cmd, application);
+    }
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!g_BypassInitialized) setup_bypass();
+        });
+    });
 }
 
 // ==========================================
@@ -156,6 +172,9 @@ BypassStatus setup_bypass() {
         log_to_file("SETUP_BYPASS_UNITY_NOT_FOUND");
         return BypassStatus_UnityNotFound;
     }
+
+    // Сначала ставим хук на applicationDidBecomeActive (0xFB90)
+    safe_hook("applicationDidBecomeActive", base, 0xFB90, (void*)hook_applicationDidBecomeActive, (void**)&orig_applicationDidBecomeActive);
 
     int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
     @synchronized([NSObject class]) {
@@ -266,20 +285,13 @@ BypassStatus setup_bypass() {
 %ctor {
     NSLog(@"[333] TWEAK LOADED");
     log_to_file("TWEAK_LOADED");
+    // Ставим хук на applicationDidBecomeActive сразу (по offset 0xFB90)
+    uintptr_t base = get_unity_base();
+    if (base) {
+        safe_hook("applicationDidBecomeActive", base, 0xFB90, (void*)hook_applicationDidBecomeActive, (void**)&orig_applicationDidBecomeActive);
+        log_to_file("APP_DID_BECOME_ACTIVE_HOOKED");
+    }
 }
-
-%hook UnityAppController
-- (void)applicationDidBecomeActive:(UIApplication *)application {
-    %orig;
-    NSLog(@"[333] applicationDidBecomeActive called");
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (!g_BypassInitialized) setup_bypass();
-        });
-    });
-}
-%end
 
 %hook UIWindow
 - (void)makeKeyAndVisible {
