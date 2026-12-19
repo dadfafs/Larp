@@ -22,7 +22,7 @@ typedef enum {
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
-// ГЛОБАЛЬНАЯ ПЕРЕМЕННАЯ ДЛЯ КРУЖКА В МЕНЮ
+// ГЛОБАЛЬНАЯ ПЕРЕМЕННАЯ ДЛЯ КРУЖКА В МЕНЮ (без серого)
 BOOL g_BypassInitialized = NO;
 
 void log_status(BypassStatus status) {
@@ -51,7 +51,7 @@ uintptr_t get_unity_base() {
 }
 
 // ==========================================
-// ЗАГЛУШКИ ДЛЯ ВСЕХ 13 ФУНКЦИЙ ЗАЩИТЫ
+// ЗАГЛУШКИ ДЛЯ 13 ФУНКЦИЙ ЗАЩИТЫ + host_report
 // ==========================================
 static void (*orig_jailbroken)() = NULL;
 static void (*orig_tweaks)() = NULL;
@@ -66,6 +66,7 @@ static void (*orig_bundle_images)() = NULL;
 static void (*orig_runtime)() = NULL;
 static void (*orig_methods_allowed)() = NULL;
 static void (*orig_methods)(void*) = NULL;
+static void (*orig_host_report)(const char*, const char*) = NULL;
 
 static void hook_jailbroken() { LOG(@"_sr_checks_jailbroken blocked"); }
 static void hook_tweaks() { LOG(@"_sr_checks_tweaks blocked"); }
@@ -83,14 +84,16 @@ static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked");
 static void hook_methods(void* context) {
     LOG(@"_sr_checks_methods called");
     if (orig_methods) orig_methods(context);
-    
-    // Лог в файл (NSTemporaryDirectory — доступно через «Файлы»)
     NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
     FILE *f = fopen([logPath UTF8String], "a");
-    if (f) {
-        fprintf(f, "_sr_checks_methods called\n");
-        fclose(f);
-    }
+    if (f) { fprintf(f, "_sr_checks_methods called\n"); fclose(f); }
+}
+
+static void hook_host_report(const char* type, const char* detail) {
+    LOG(@"host_report blocked (type=%s)", type ? type : "null");
+    NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
+    FILE *f = fopen([logPath UTF8String], "a");
+    if (f) { fprintf(f, "host_report blocked\n"); fclose(f); }
 }
 
 bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
@@ -108,30 +111,49 @@ BypassStatus setup_bypass() {
     uintptr_t base = get_unity_base();
     if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
 
-    bool allOk = true;
-    if (!safe_hook("_sr_checks_jailbroken", base, 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken)) allOk = false;
-    if (!safe_hook("_sr_checks_tweaks", base, 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks)) allOk = false;
-    if (!safe_hook("_sr_checks_spot", base, 0x210550, (void*)hook_spot, (void**)&orig_spot)) allOk = false;
-    if (!safe_hook("_sr_checks_hashes", base, 0x210668, (void*)hook_hashes, (void**)&orig_hashes)) allOk = false;
-    if (!safe_hook("_sr_checks_images", base, 0x210D3C, (void*)hook_images, (void**)&orig_images)) allOk = false;
-    if (!safe_hook("_sr_checks_intruders", base, 0x211040, (void*)hook_intruders, (void**)&orig_intruders)) allOk = false;
-    if (!safe_hook("_sr_checks_manifest_reset", base, 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset)) allOk = false;
-    if (!safe_hook("_sr_checks_manifest_add", base, 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add)) allOk = false;
-    if (!safe_hook("_sr_checks_dptr", base, 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr)) allOk = false;
-    if (!safe_hook("_sr_checks_bundle_images", base, 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images)) allOk = false;
-    if (!safe_hook("_sr_checks_runtime", base, 0x212A98, (void*)hook_runtime, (void**)&orig_runtime)) allOk = false;
-    if (!safe_hook("_sr_checks_methods_allowed", base, 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed)) allOk = false;
-    if (!safe_hook("_sr_checks_methods", base, 0x212FD8, (void*)hook_methods, (void**)&orig_methods)) allOk = false;
+    struct HookDef {
+        const char* name;
+        uintptr_t offset;
+        void* replacement;
+        void** original;
+    };
+    HookDef hooks[] = {
+        {"_sr_checks_jailbroken", 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken},
+        {"_sr_checks_tweaks", 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks},
+        {"_sr_checks_spot", 0x210550, (void*)hook_spot, (void**)&orig_spot},
+        {"_sr_checks_hashes", 0x210668, (void*)hook_hashes, (void**)&orig_hashes},
+        {"_sr_checks_images", 0x210D3C, (void*)hook_images, (void**)&orig_images},
+        {"_sr_checks_intruders", 0x211040, (void*)hook_intruders, (void**)&orig_intruders},
+        {"_sr_checks_manifest_reset", 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset},
+        {"_sr_checks_manifest_add", 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add},
+        {"_sr_checks_dptr", 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr},
+        {"_sr_checks_bundle_images", 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images},
+        {"_sr_checks_runtime", 0x212A98, (void*)hook_runtime, (void**)&orig_runtime},
+        {"_sr_checks_methods_allowed", 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed},
+        {"_sr_checks_methods", 0x212FD8, (void*)hook_methods, (void**)&orig_methods},
+        {"host_report", 0x20F134, (void*)hook_host_report, (void**)&orig_host_report},
+    };
+    int count = sizeof(hooks) / sizeof(hooks[0]);
 
-    if (allOk) { g_BypassInitialized = YES; g_LastStatus = BypassStatus_OK; }
-    else { g_LastStatus = BypassStatus_HookFailed; }
-    log_status(g_LastStatus);
-    pthread_mutex_unlock(&g_StateMutex);
-    return g_LastStatus;
+    __block int failed = 0;
+    for (int i = 0; i < count; i++) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (!safe_hook(hooks[i].name, base, hooks[i].offset, hooks[i].replacement, hooks[i].original)) {
+                failed++;
+            }
+            if (i == count - 1) {
+                g_BypassInitialized = (failed == 0);
+                g_LastStatus = (failed == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
+                log_status(g_LastStatus);
+                pthread_mutex_unlock(&g_StateMutex);
+            }
+        });
+    }
+    return BypassStatus_OK;
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА
+// КНОПКА ЛЕОНА (без изменений)
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
