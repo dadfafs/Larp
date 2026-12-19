@@ -8,6 +8,7 @@
 extern BOOL g_BypassInitialized;
 extern char g_HookError[512];
 extern int g_FailedHookCount;
+extern BOOL g_HookSetupCompleted;
 
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -125,11 +126,20 @@ void setupMenu() {}
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
 
-            // Окно с ошибкой (если не все хуки встали)
-            if (!g_BypassInitialized && g_FailedHookCount > 0) {
+            // Окно с ошибкой (если установка завершена и есть ошибки)
+            BOOL setupCompleted = NO, initialized = NO;
+            int failed = 0;
+            char errorBuf[512] = {0};
+            @synchronized([NSObject class]) {
+                setupCompleted = g_HookSetupCompleted;
+                initialized = g_BypassInitialized;
+                failed = g_FailedHookCount;
+                strncpy(errorBuf, g_HookError, sizeof(errorBuf) - 1);
+            }
+            if (setupCompleted && failed > 0) {
                 ImGui::Separator();
-                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook failed (%d):", g_FailedHookCount);
-                ImGui::TextWrapped("%s", g_HookError);
+                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook failed (%d):", failed);
+                ImGui::TextWrapped("%s", errorBuf);
             }
 
             ImGui::Unindent(10.0f);
@@ -137,7 +147,7 @@ void setupMenu() {}
             // ИНДИКАТОР В МЕНЮ (зелёный/красный)
             {
                 ImVec2 pos = ImVec2(p.x + size.x - 20, p.y + 20);
-                ImU32 color = g_BypassInitialized ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
+                ImU32 color = initialized ? IM_COL32(0, 255, 0, 255) : IM_COL32(255, 0, 0, 255);
                 drawList->AddCircleFilled(pos, 6.0f, color);
             }
 
