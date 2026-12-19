@@ -32,7 +32,7 @@ typedef struct {
 } EngineState;
 
 static NSLock *g_StateLock;
-static EngineState g_EngineState = { EngineStatus_NotStarted, NO, NO, 0, 0, {0} };
+EngineState g_EngineState = { EngineStatus_NotStarted, NO, NO, 0, 0, {0} };
 static dispatch_queue_t g_EngineQueue;
 
 // ==========================================
