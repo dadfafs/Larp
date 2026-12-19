@@ -20,12 +20,10 @@ typedef enum {
 } BypassStatus;
 
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
-static BOOL g_BypassInitialized = NO;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
-// ГЛОБАЛЬНЫЕ ПЕРЕМЕННЫЕ ДЛЯ ИНДИКАТОРА (видны из Menu.mm)
-BOOL g_MethodsStatusValid = NO;
-uint32_t g_LastMethodsStatus = 0xFFFFFFFF;
+// ГЛОБАЛЬНАЯ ПЕРЕМЕННАЯ ДЛЯ КРУЖКА В МЕНЮ
+BOOL g_BypassInitialized = NO;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -37,7 +35,6 @@ void log_status(BypassStatus status) {
     }
 }
 
-// ИСПРАВЛЕНО: возвращаем только _dyld_get_image_header(i) (runtime-адрес заголовка, уже с ASLR)
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
@@ -83,24 +80,16 @@ static void hook_bundle_images() { LOG(@"_sr_checks_bundle_images blocked"); }
 static void hook_runtime() { LOG(@"_sr_checks_runtime blocked"); }
 static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked"); }
 
-// Хук на _sr_checks_methods: вызываем оригинал и читаем глобальную переменную
 static void hook_methods(void* context) {
     LOG(@"_sr_checks_methods called");
     if (orig_methods) orig_methods(context);
     
-    uintptr_t base = get_unity_base();
-    if (base) {
-        uint32_t status = *(uint32_t*)(base + 0x41C8C58);
-        g_LastMethodsStatus = status;
-        g_MethodsStatusValid = YES;
-        LOG(@"_sr_checks_methods status: %u", status);
-        
-        NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
-        FILE *f = fopen([logPath UTF8String], "a");
-        if (f) {
-            fprintf(f, "_sr_checks_methods called, status=%u\n", status);
-            fclose(f);
-        }
+    // Лог в файл (NSTemporaryDirectory — доступно через «Файлы»)
+    NSString *logPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"333.log"];
+    FILE *f = fopen([logPath UTF8String], "a");
+    if (f) {
+        fprintf(f, "_sr_checks_methods called\n");
+        fclose(f);
     }
 }
 
