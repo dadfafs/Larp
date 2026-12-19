@@ -6,6 +6,7 @@
 #import <mach/mach.h>
 #import <mach/vm_map.h>
 #import <dispatch/dispatch.h>
+#import <dlfcn.h>
 #import <stdio.h>
 #import <string.h>
 #import "Menu.h"
@@ -461,6 +462,48 @@ static void schedule_engine_setup(NSUInteger attempt) {
 }
 
 // ==========================================
+// GATING ДЛЯ UnityAppController HOOK
+// ==========================================
+// %ctor у нас кастомный — Logos НЕ вставляет автоматический %init(),
+// поэтому без явного вызова ни один %hook не ставится вообще.
+// Хук UnityAppController дополнительно вынесен в отдельную %group,
+// чтобы инициализировать её отдельно от %init() базовой группы —
+// только когда класс UnityAppController реально зарегистрирован в
+// ObjC-рантайме (актуально для Unity 2019.3+, где движок грузится
+// из UnityFramework.framework через [bundle load] уже после старта
+// процесса, то есть позже момента выполнения %ctor).
+static dispatch_once_t g_UnityHooksInitOnce;
+
+static void try_init_unity_hooks(void) {
+    dispatch_once(&g_UnityHooksInitOnce, ^{
+        log_to_file("UNITY_HOOKS_INIT_CALLED");
+        %init(UnityHooks);
+    });
+}
+
+// _dyld_register_func_for_add_image вызывает колбэк синхронно для уже
+// загруженных на момент регистрации образов и асинхронно для всех
+// последующих. В момент самого колбэка ObjC-классы нового образа могут
+// быть ещё не зарегистрированы рантаймом, поэтому проверка класса и
+// %init() отложены на следующий тик main queue, с одним запасным
+// повтором через 0.5с, если класс всё ещё не виден.
+static void unity_image_added(const struct mach_header *mh, intptr_t slide) {
+    Dl_info info;
+    if (dladdr(mh, &info) && info.dli_fname && strstr(info.dli_fname, "UnityFramework") != NULL) {
+        log_to_file("UNITYFRAMEWORK_IMAGE_SEEN");
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (objc_getClass("UnityAppController")) {
+                try_init_unity_hooks();
+            } else {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    try_init_unity_hooks();
+                });
+            }
+        });
+    }
+}
+
+// ==========================================
 // LOGOS HOOKS
 // ==========================================
 %ctor {
@@ -468,9 +511,21 @@ static void schedule_engine_setup(NSUInteger attempt) {
         initialize_engine_objects();
         LOG(@"TWEAK LOADED");
         log_to_file("TWEAK_LOADED");
+
+        // Базовая группа (UIWindow) — класс существует всегда, ставим сразу.
+        %init();
+
+        if (objc_getClass("UnityAppController")) {
+            log_to_file("UNITYAPPCONTROLLER_ALREADY_LOADED");
+            try_init_unity_hooks();
+        } else {
+            log_to_file("UNITYAPPCONTROLLER_NOT_YET_LOADED_REGISTERING_DYLD_CALLBACK");
+            _dyld_register_func_for_add_image(unity_image_added);
+        }
     }
 }
 
+%group UnityHooks
 %hook UnityAppController
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     %orig;
@@ -480,6 +535,7 @@ static void schedule_engine_setup(NSUInteger attempt) {
         schedule_engine_setup(0);
     });
 }
+%end
 %end
 
 %hook UIWindow
