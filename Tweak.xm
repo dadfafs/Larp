@@ -462,13 +462,33 @@ static void schedule_engine_setup(NSUInteger attempt) {
 }
 
 // ==========================================
+// LOGOS HOOKS
+// ==========================================
+// ВАЖНО: %group должна быть объявлена ДО любого текстового вхождения
+// %init(UnityHooks) в файле — Logos однопроходный и не смотрит, что
+// вызов находится внутри функции, которая выполнится позже в рантайме.
+// Поэтому группа идёт первой, раньше gating-функций, которые её вызывают.
+%group UnityHooks
+%hook UnityAppController
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    %orig;
+    log_to_file("APPLICATION_DID_BECOME_ACTIVE");
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        schedule_engine_setup(0);
+    });
+}
+%end
+%end
+
+// ==========================================
 // GATING ДЛЯ UnityAppController HOOK
 // ==========================================
 // %ctor у нас кастомный — Logos НЕ вставляет автоматический %init(),
 // поэтому без явного вызова ни один %hook не ставится вообще.
-// Хук UnityAppController вынесен в отдельную %group, чтобы
-// инициализировать её только когда класс UnityAppController реально
-// зарегистрирован в ObjC-рантайме (Unity 2019.3+: движок грузится из
+// Хук UnityAppController инициализируется отдельно от базовой группы,
+// только когда класс UnityAppController реально зарегистрирован в
+// ObjC-рантайме (Unity 2019.3+: движок грузится из
 // UnityFramework.framework через [bundle load] уже после старта
 // процесса, то есть позже момента выполнения %ctor).
 static dispatch_once_t g_UnityHooksInitOnce;
@@ -501,24 +521,6 @@ static void unity_image_added(const struct mach_header *mh, intptr_t slide) {
         });
     }
 }
-
-// ==========================================
-// LOGOS HOOKS
-// ==========================================
-// Группа ОБЪЯВЛЕНА ДО %ctor — Logos однопроходный, %init(UnityHooks)
-// внутри %ctor должен видеть объявление группы выше по тексту файла.
-%group UnityHooks
-%hook UnityAppController
-- (void)applicationDidBecomeActive:(UIApplication *)application {
-    %orig;
-    log_to_file("APPLICATION_DID_BECOME_ACTIVE");
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        schedule_engine_setup(0);
-    });
-}
-%end
-%end
 
 %ctor {
     @autoreleasepool {
