@@ -126,7 +126,7 @@ void setupMenu() {}
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
 
-            // Окно с ошибкой (если установка завершена и есть ошибки)
+            // Окно с ошибкой (при failed > 0, не ждёт setupCompleted)
             BOOL setupCompleted = NO, initialized = NO;
             int failed = 0;
             char errorBuf[512] = {0};
@@ -136,10 +136,13 @@ void setupMenu() {}
                 failed = g_FailedHookCount;
                 strncpy(errorBuf, g_HookError, sizeof(errorBuf) - 1);
             }
-            if (setupCompleted && failed > 0) {
+            if (failed > 0) {
                 ImGui::Separator();
-                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook failed (%d):", failed);
-                ImGui::TextWrapped("%s", errorBuf);
+                ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook errors: %d", failed);
+                ImGui::TextWrapped("%s", errorBuf[0] ? errorBuf : "Hook failed; details unavailable.");
+                if (!setupCompleted) {
+                    ImGui::TextDisabled("Hook setup still running...");
+                }
             }
 
             ImGui::Unindent(10.0f);
