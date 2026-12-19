@@ -9,16 +9,16 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
-      - name: Install Theos
-        run: |
-          export THEOS=/opt/theos
-          sudo git clone --recursive https://github.com/theos/theos.git $THEOS
-          sudo chown -R $(id -u):$(id -g) $THEOS
+      - name: Setup Theos
+        uses: theos/actions-setup-theos@main
+        with:
+          theos-dir: /opt/theos
 
       - name: Install ldid
-        run: |
-          brew install ldid
+        run: brew install ldid
 
       - name: Build
         run: |
