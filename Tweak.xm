@@ -3,6 +3,29 @@
 #import "Menu.h"
 #import "leon.h"
 
+// Заглушка состояния для Menu.mm, чтобы меню отображало статус OK
+typedef NS_ENUM(NSInteger, EngineStatus) {
+    EngineStatus_NotStarted = 0,
+    EngineStatus_Initializing,
+    EngineStatus_OK,
+    EngineStatus_UnityNotFound,
+    EngineStatus_Failed
+};
+
+typedef struct {
+    EngineStatus status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+} EngineState;
+
+EngineState g_EngineState = { EngineStatus_OK, YES, YES, 14, 0, {0} };
+
+// ==========================================
+// LEON BUTTON
+// ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
 @property (nonatomic, weak) UIWindow *window;
@@ -93,6 +116,9 @@
 
 @end
 
+// ==========================================
+// LOGOS HOOKS
+// ==========================================
 %hook UIWindow
 - (void)makeKeyAndVisible {
     %orig;
