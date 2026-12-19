@@ -22,7 +22,6 @@ typedef enum {
 static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
-// Глобальные переменные (видны из Menu.mm через extern)
 BOOL g_BypassInitialized = NO;
 char g_HookError[512] = {0};
 int g_FailedHookCount = 0;
@@ -30,8 +29,16 @@ int g_AttemptedHookCount = 0;
 BOOL g_HookSetupCompleted = NO;
 
 void log_to_file(const char* msg) {
-    FILE *f = fopen("/tmp/333.log", "a");
-    if (f) { fprintf(f, "%s\n", msg); fclose(f); }
+    NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *logPath = [documents stringByAppendingPathComponent:@"333.log"];
+    FILE *f = fopen([logPath fileSystemRepresentation], "a");
+    if (f) {
+        fprintf(f, "[HookDiag] %s\n", msg);
+        fflush(f);
+        fclose(f);
+    } else {
+        NSLog(@"[HookDiag] Cannot open log: %@", logPath);
+    }
 }
 
 void log_status(BypassStatus status) {
@@ -133,11 +140,17 @@ static HookDef g_Hooks[] = {
 };
 
 BypassStatus setup_bypass() {
+    log_to_file("SETUP_BYPASS_CALLED");
     @synchronized([NSObject class]) {
         if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); return BypassStatus_AlreadyInitialized; }
     }
     uintptr_t base = get_unity_base();
-    if (!base) { @synchronized([NSObject class]) { g_LastStatus = BypassStatus_UnityNotFound; } log_status(BypassStatus_UnityNotFound); return BypassStatus_UnityNotFound; }
+    if (!base) {
+        @synchronized([NSObject class]) { g_LastStatus = BypassStatus_UnityNotFound; }
+        log_status(BypassStatus_UnityNotFound);
+        log_to_file("SETUP_BYPASS_UNITY_NOT_FOUND");
+        return BypassStatus_UnityNotFound;
+    }
 
     int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
     @synchronized([NSObject class]) {
@@ -152,7 +165,7 @@ BypassStatus setup_bypass() {
 
     for (int i = 0; i < count; i++) {
         dispatch_async(hookQueue, ^{
-            char logbuf[128];
+            char logbuf[160];
             snprintf(logbuf, sizeof(logbuf), "HOOK_ATTEMPT_STARTED index=%d name=%s", i, g_Hooks[i].name);
             log_to_file(logbuf);
 
