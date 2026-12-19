@@ -23,10 +23,9 @@ static pthread_mutex_t g_StateMutex = PTHREAD_MUTEX_INITIALIZER;
 static BypassStatus g_LastStatus = BypassStatus_OK;
 
 BOOL g_BypassInitialized = NO;
-
-// Для отображения ошибок в меню
 char g_HookError[512] = {0};
 int g_FailedHookCount = 0;
+int g_AttemptedHookCount = 0;
 
 void log_status(BypassStatus status) {
     switch(status) {
@@ -135,21 +134,30 @@ BypassStatus setup_bypass() {
     int count = sizeof(g_Hooks) / sizeof(g_Hooks[0]);
     g_HookError[0] = '\0';
     g_FailedHookCount = 0;
+    g_AttemptedHookCount = 0;
 
-    __block int failed = 0;
+    // Отдельная serial queue для установки хуков
+    dispatch_queue_t hookQueue = dispatch_queue_create("com.drop.hooks", DISPATCH_QUEUE_SERIAL);
+    LOG(@"HOOK_QUEUE_STARTED");
+
     for (int i = 0; i < count; i++) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(hookQueue, ^{
+            if (i == 0) LOG(@"HOOK_1_STARTED");
+            if (i == count - 1) LOG(@"HOOK_14_STARTED");
+
             if (!safe_hook(g_Hooks[i].name, base, g_Hooks[i].offset, g_Hooks[i].replacement, g_Hooks[i].original)) {
-                failed++;
                 g_FailedHookCount++;
                 char buf[128];
                 snprintf(buf, sizeof(buf), "%s; ", g_Hooks[i].name);
                 strncat(g_HookError, buf, sizeof(g_HookError) - strlen(g_HookError) - 1);
             }
-            if (i == count - 1) {
-                g_BypassInitialized = (failed == 0);
-                g_LastStatus = (failed == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
+            g_AttemptedHookCount++;
+
+            if (g_AttemptedHookCount == count) {
+                g_BypassInitialized = (g_FailedHookCount == 0);
+                g_LastStatus = (g_FailedHookCount == 0) ? BypassStatus_OK : BypassStatus_HookFailed;
                 log_status(g_LastStatus);
+                LOG(@"ALL_HOOKS_COMPLETED (failed=%d)", g_FailedHookCount);
                 pthread_mutex_unlock(&g_StateMutex);
             }
         });
@@ -158,7 +166,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// КНОПКА ЛЕОНА
+// КНОПКА ЛЕОНА (без изменений)
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
