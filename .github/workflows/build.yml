@@ -12,18 +12,20 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Setup Theos
-        uses: theos/actions-setup-theos@main
-        with:
-          theos-dir: /opt/theos
+      - name: Install Theos
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          sudo mkdir -p /opt/theos
+          sudo chown -R "$(id -u):$(id -g)" /opt/theos
+          git clone --recursive https://github.com/theos/theos.git /opt/theos
+          echo "THEOS=/opt/theos" >> "$GITHUB_ENV"
 
       - name: Install ldid
         run: brew install ldid
 
       - name: Build
-        run: |
-          export THEOS=/opt/theos
-          make package
+        run: make package
 
       - name: Upload Dylib
         uses: actions/upload-artifact@v4
