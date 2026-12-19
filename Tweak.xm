@@ -7,7 +7,6 @@
 #import <mach/vm_map.h>
 #import <mach/vm_region.h>
 #import <sys/types.h>
-#import <sys/ptrace.h>
 #import <errno.h>
 #import <dispatch/dispatch.h>
 #import <dlfcn.h>
