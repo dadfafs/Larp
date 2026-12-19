@@ -8,9 +8,6 @@
 #import "Menu.h"
 #import "leon.h"
 
-// ==========================================
-// 1. ТИПЫ И ПЕРЕМЕННЫЕ (СНАЧАЛА ТИП!)
-// ==========================================
 #define LOG(fmt, ...) NSLog(@"[333] " fmt, ##__VA_ARGS__)
 
 typedef enum {
@@ -35,9 +32,6 @@ void log_status(BypassStatus status) {
     }
 }
 
-// ==========================================
-// 2. ПОИСК БАЗЫ UNITY
-// ==========================================
 uintptr_t get_unity_base() {
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
@@ -55,25 +49,36 @@ uintptr_t get_unity_base() {
 }
 
 // ==========================================
-// 3. ЗАГЛУШКИ
+// ЗАГЛУШКИ ДЛЯ ВСЕХ 13 ФУНКЦИЙ ЗАЩИТЫ
 // ==========================================
-static void (*orig_RunOff)(void*) = NULL;
-static void (*orig_WatcherCreate)() = NULL;
-static void (*orig_ACM_Init)(void*) = NULL;
-static void (*orig_ACM_Start)(void*) = NULL;
-static void (*orig_Report)(void*, void*, void*) = NULL;
-static void (*orig_Post)(void*, void*, void*) = NULL;
+static void (*orig_jailbroken)() = NULL;
+static void (*orig_tweaks)() = NULL;
+static void (*orig_spot)() = NULL;
+static void (*orig_hashes)() = NULL;
+static void (*orig_images)() = NULL;
+static void (*orig_intruders)() = NULL;
+static void (*orig_manifest_reset)() = NULL;
+static void (*orig_manifest_add)() = NULL;
+static void (*orig_dptr)() = NULL;
+static void (*orig_bundle_images)() = NULL;
+static void (*orig_runtime)() = NULL;
+static void (*orig_methods_allowed)() = NULL;
+static void (*orig_methods)() = NULL;
 
-static void hook_RunOff(void* s) { LOG(@"SRIosAc.RunOff blocked"); }
-static void hook_WatcherCreate() { LOG(@"FilesWatcher.Create blocked"); }
-static void hook_ACM_Init(void* s) { LOG(@"AntiCheatManager.Init blocked"); }
-static void hook_ACM_Start(void* s) { LOG(@"AntiCheatManager.Start blocked"); }
-static void hook_Report(void* s, void* t, void* d) { }
-static void hook_Post(void* s, void* t, void* d) { }
+static void hook_jailbroken() { LOG(@"_sr_checks_jailbroken blocked"); }
+static void hook_tweaks() { LOG(@"_sr_checks_tweaks blocked"); }
+static void hook_spot() { LOG(@"_sr_checks_spot blocked"); }
+static void hook_hashes() { LOG(@"_sr_checks_hashes blocked"); }
+static void hook_images() { LOG(@"_sr_checks_images blocked"); }
+static void hook_intruders() { LOG(@"_sr_checks_intruders blocked"); }
+static void hook_manifest_reset() { LOG(@"_sr_checks_manifest_reset blocked"); }
+static void hook_manifest_add() { LOG(@"_sr_checks_manifest_add blocked"); }
+static void hook_dptr() { LOG(@"_sr_checks_dptr blocked"); }
+static void hook_bundle_images() { LOG(@"_sr_checks_bundle_images blocked"); }
+static void hook_runtime() { LOG(@"_sr_checks_runtime blocked"); }
+static void hook_methods_allowed() { LOG(@"_sr_checks_methods_allowed blocked"); }
+static void hook_methods() { LOG(@"_sr_checks_methods blocked"); }
 
-// ==========================================
-// 4. БЕЗОПАСНЫЙ ХУК
-// ==========================================
 bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replacement, void** original) {
     if (!base || !offset) { LOG(@"Hook %s: invalid base/offset", name); return false; }
     uintptr_t target = base + offset;
@@ -83,9 +88,6 @@ bool safe_hook(const char* name, uintptr_t base, uintptr_t offset, void* replace
     else { LOG(@"Hook %s: FAILED (code %d)", name, result); return false; }
 }
 
-// ==========================================
-// 5. ИНИЦИАЛИЗАЦИЯ
-// ==========================================
 BypassStatus setup_bypass() {
     pthread_mutex_lock(&g_StateMutex);
     if (g_BypassInitialized) { log_status(BypassStatus_AlreadyInitialized); pthread_mutex_unlock(&g_StateMutex); return BypassStatus_AlreadyInitialized; }
@@ -93,12 +95,19 @@ BypassStatus setup_bypass() {
     if (!base) { g_LastStatus = BypassStatus_UnityNotFound; log_status(g_LastStatus); pthread_mutex_unlock(&g_StateMutex); return g_LastStatus; }
 
     bool allOk = true;
-    if (!safe_hook("FilesWatcher.Create", base, 0x184AF98, (void*)hook_WatcherCreate, (void**)&orig_WatcherCreate)) allOk = false;
-    if (!safe_hook("ACM.Init", base, 0x1849068, (void*)hook_ACM_Init, (void**)&orig_ACM_Init)) allOk = false;
-    if (!safe_hook("ACM.Start", base, 0x1849CF4, (void*)hook_ACM_Start, (void**)&orig_ACM_Start)) allOk = false;
-    if (!safe_hook("SRIosAc.RunOff", base, 0x184BC2C, (void*)hook_RunOff, (void**)&orig_RunOff)) allOk = false;
-    if (!safe_hook("SRIosAc.Report", base, 0x184C2C0, (void*)hook_Report, (void**)&orig_Report)) allOk = false;
-    if (!safe_hook("SRIosAc.Post", base, 0x184DD74, (void*)hook_Post, (void**)&orig_Post)) allOk = false;
+    if (!safe_hook("_sr_checks_jailbroken", base, 0x20FF40, (void*)hook_jailbroken, (void**)&orig_jailbroken)) allOk = false;
+    if (!safe_hook("_sr_checks_tweaks", base, 0x210070, (void*)hook_tweaks, (void**)&orig_tweaks)) allOk = false;
+    if (!safe_hook("_sr_checks_spot", base, 0x210550, (void*)hook_spot, (void**)&orig_spot)) allOk = false;
+    if (!safe_hook("_sr_checks_hashes", base, 0x210668, (void*)hook_hashes, (void**)&orig_hashes)) allOk = false;
+    if (!safe_hook("_sr_checks_images", base, 0x210D3C, (void*)hook_images, (void**)&orig_images)) allOk = false;
+    if (!safe_hook("_sr_checks_intruders", base, 0x211040, (void*)hook_intruders, (void**)&orig_intruders)) allOk = false;
+    if (!safe_hook("_sr_checks_manifest_reset", base, 0x211B8C, (void*)hook_manifest_reset, (void**)&orig_manifest_reset)) allOk = false;
+    if (!safe_hook("_sr_checks_manifest_add", base, 0x211BC0, (void*)hook_manifest_add, (void**)&orig_manifest_add)) allOk = false;
+    if (!safe_hook("_sr_checks_dptr", base, 0x2122B0, (void*)hook_dptr, (void**)&orig_dptr)) allOk = false;
+    if (!safe_hook("_sr_checks_bundle_images", base, 0x2127D8, (void*)hook_bundle_images, (void**)&orig_bundle_images)) allOk = false;
+    if (!safe_hook("_sr_checks_runtime", base, 0x212A98, (void*)hook_runtime, (void**)&orig_runtime)) allOk = false;
+    if (!safe_hook("_sr_checks_methods_allowed", base, 0x212EB8, (void*)hook_methods_allowed, (void**)&orig_methods_allowed)) allOk = false;
+    if (!safe_hook("_sr_checks_methods", base, 0x212FD8, (void*)hook_methods, (void**)&orig_methods)) allOk = false;
 
     if (allOk) { g_BypassInitialized = YES; g_LastStatus = BypassStatus_OK; }
     else { g_LastStatus = BypassStatus_HookFailed; }
@@ -108,7 +117,7 @@ BypassStatus setup_bypass() {
 }
 
 // ==========================================
-// 6. КНОПКА ЛЕОНА
+// КНОПКА ЛЕОНА
 // ==========================================
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
@@ -167,7 +176,7 @@ BypassStatus setup_bypass() {
 @end
 
 // ==========================================
-// 7. ЗАПУСК
+// ЗАПУСК
 // ==========================================
 %ctor { }
 
