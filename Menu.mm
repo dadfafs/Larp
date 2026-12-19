@@ -5,10 +5,15 @@
 #import "imgui_impl_metal.h"
 #include <math.h>
 
-extern BOOL g_BypassInitialized;
-extern char g_HookError[512];
-extern int g_FailedHookCount;
-extern BOOL g_HookSetupCompleted;
+// Внешнее состояние из Tweak.xm
+extern struct EngineState {
+    NSInteger status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+} g_EngineState;
 
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
@@ -126,16 +131,14 @@ void setupMenu() {}
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
 
-            // Окно с ошибкой (при failed > 0, не ждёт setupCompleted)
-            BOOL setupCompleted = NO, initialized = NO;
-            int failed = 0;
+            // Читаем состояние из g_EngineState (под локом не обязательно, но для консистентности)
+            BOOL initialized = g_EngineState.initialized;
+            BOOL setupCompleted = g_EngineState.setupCompleted;
+            int failed = g_EngineState.failed;
             char errorBuf[512] = {0};
-            @synchronized([NSObject class]) {
-                setupCompleted = g_HookSetupCompleted;
-                initialized = g_BypassInitialized;
-                failed = g_FailedHookCount;
-                strncpy(errorBuf, g_HookError, sizeof(errorBuf) - 1);
-            }
+            strncpy(errorBuf, g_EngineState.error, sizeof(errorBuf) - 1);
+
+            // Окно с ошибкой (если failed > 0)
             if (failed > 0) {
                 ImGui::Separator();
                 ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "Hook errors: %d", failed);
