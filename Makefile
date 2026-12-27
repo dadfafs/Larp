@@ -25,6 +25,6 @@ TWEAK_NAME = 333
     Metal \
     MetalKit
 
-333_RESOURCE_FILES = Samson.ttf
+333_RESOURCE_FILES = Baloo2-Bold.ttf
 
 include $(THEOS_MAKE_PATH)/tweak.mk
