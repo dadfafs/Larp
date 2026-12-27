@@ -1,12 +1,14 @@
 
 name: Build Dylib
 
-on:
-  push:
-  workflow_dispatch:
+on: [push, workflow_dispatch]
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build iOS Package
     runs-on: macos-latest
     timeout-minutes: 30
 
@@ -22,20 +24,24 @@ jobs:
 
       - name: Install Theos
         run: |
-          mkdir -p "$HOME/theos"
-          git clone --recursive https://github.com/theos/theos.git "$HOME/theos"
+          git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: Verify Theos
+        run: |
+          test -f "$THEOS/makefiles/common.mk"
+          echo "Theos is ready"
 
       - name: Build
         run: |
+          set -eux
           make clean
           make package
 
       - name: Upload package
-        uses: actions/upload-artifact@v4
         if: always()
+        uses: actions/upload-artifact@v4
         with:
           name: compiled-package
           path: packages/*.deb
           if-no-files-found: warn
-
