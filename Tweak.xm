@@ -1,10 +1,10 @@
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
-#import <objc/runtime.h>
 #import <mach-o/dyld.h>
-#import <stdarg.h>
+#import <string.h>
 #import <stdio.h>
+#import <stdarg.h>
 
 #import "Menu.h"
 #import "leon.h"
@@ -31,20 +31,19 @@ typedef struct {
 } EngineState;
 
 EngineState g_EngineState = {
-    EngineStatus_OK, YES, YES, 0, 0, {0}
+    EngineStatus_OK, YES, YES, 14, 0, {0}
 };
 
 // ==========================================
-// LOGGING
+// FILE LOGGING
 // ==========================================
 
-static void ac_log(const char *fmt, ...) {
-    if (!fmt) return;
+static void LOG333(NSString *format, ...) {
+    if (!format) return;
 
     va_list args;
-    va_start(args, fmt);
+    va_start(args, format);
 
-    NSString *format = [NSString stringWithUTF8String:fmt];
     NSString *message = [[NSString alloc]
         initWithFormat:format
         arguments:args];
@@ -54,12 +53,12 @@ static void ac_log(const char *fmt, ...) {
     if (!message) return;
 
     NSString *line = [NSString stringWithFormat:
-        @"[%@] %@",
+        @"[%@] %@\n",
         [NSDate date],
         message
     ];
 
-    NSLog(@"[333] %@", line);
+    NSLog(@"[333] %@", message);
 
     NSString *documents =
         NSSearchPathForDirectoriesInDomains(
@@ -76,10 +75,34 @@ static void ac_log(const char *fmt, ...) {
     FILE *file = fopen(path.UTF8String, "a");
 
     if (file) {
-        fprintf(file, "%s\n", line.UTF8String);
+        fprintf(file, "%s", line.UTF8String);
         fflush(file);
         fclose(file);
     }
+}
+
+// ==========================================
+// UNITYFRAMEWORK DIAGNOSTICS
+// ==========================================
+
+static BOOL g_UnityFound = NO;
+
+static void CheckUnityFramework(void) {
+    uint32_t count = _dyld_image_count();
+
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+
+        if (name && strstr(name, "UnityFramework")) {
+            if (!g_UnityFound) {
+                g_UnityFound = YES;
+                LOG333(@"UnityFramework loaded: %s", name);
+            }
+            return;
+        }
+    }
+
+    LOG333(@"UnityFramework not found yet");
 }
 
 // ==========================================
@@ -92,17 +115,14 @@ static void ac_log(const char *fmt, ...) {
 @property (nonatomic, weak) UIWindow *window;
 
 + (instancetype)sharedInstance;
-
 - (void)createInWindow:(UIWindow *)window;
-- (void)handleTap;
-- (void)handlePan:(UIPanGestureRecognizer *)gesture;
 
 @end
 
 @implementation LeonButton
 
 + (instancetype)sharedInstance {
-    static LeonButton *instance;
+    static LeonButton *instance = nil;
     static dispatch_once_t onceToken;
 
     dispatch_once(&onceToken, ^{
@@ -136,12 +156,13 @@ static void ac_log(const char *fmt, ...) {
 
     CGFloat size = 60.0;
     CGRect bounds = window.bounds;
+    CGFloat safeTop = window.safeAreaInsets.top;
 
     self.button = [UIButton buttonWithType:UIButtonTypeCustom];
 
     self.button.frame = CGRectMake(
         CGRectGetWidth(bounds) - size - 20,
-        CGRectGetHeight(bounds) / 2,
+        CGRectGetHeight(bounds) / 2 + safeTop,
         size,
         size
     );
@@ -165,9 +186,6 @@ static void ac_log(const char *fmt, ...) {
         self.button.backgroundColor = UIColor.purpleColor;
     }
 
-    self.button.layer.cornerRadius = size / 2;
-    self.button.clipsToBounds = YES;
-
     [self.button addTarget:self
                     action:@selector(handleTap)
           forControlEvents:UIControlEventTouchUpInside];
@@ -182,11 +200,11 @@ static void ac_log(const char *fmt, ...) {
     [window addSubview:self.button];
     [window bringSubviewToFront:self.button];
 
-    ac_log("LeonButton created");
+    LOG333(@"LeonButton created");
 }
 
 - (void)handleTap {
-    ac_log("LeonButton tapped");
+    LOG333(@"LeonButton tapped");
 
     Class menuClass = NSClassFromString(@"Menu");
     SEL selector = NSSelectorFromString(@"showMenu:");
@@ -196,9 +214,9 @@ static void ac_log(const char *fmt, ...) {
                                     withObject:nil
                                  waitUntilDone:NO];
 
-        ac_log("Menu showMenu called");
+        LOG333(@"Menu showMenu called");
     } else {
-        ac_log("Menu class or showMenu selector not found");
+        LOG333(@"Menu class or selector not found");
     }
 }
 
@@ -206,11 +224,9 @@ static void ac_log(const char *fmt, ...) {
     UIView *view = gesture.view;
     UIView *superview = view.superview;
 
-    if (!view || !superview) return;
+    if (!superview) return;
 
-    CGPoint translation =
-        [gesture translationInView:superview];
-
+    CGPoint translation = [gesture translationInView:superview];
     CGPoint center = view.center;
 
     center.x += translation.x;
@@ -237,84 +253,36 @@ static void ac_log(const char *fmt, ...) {
 @end
 
 // ==========================================
-// UNITYFRAMEWORK DIAGNOSTICS
+// APPLICATION DIAGNOSTICS
 // ==========================================
 
-static BOOL g_UnityLogged = NO;
-
-static void log_loaded_unityframework(void) {
-    uint32_t count = _dyld_image_count();
-
-    for (uint32_t i = 0; i < count; i++) {
-        const char *name = _dyld_get_image_name(i);
-
-        if (name && strstr(name, "UnityFramework")) {
-            if (!g_UnityLogged) {
-                ac_log("UnityFramework loaded: %s", name);
-                g_UnityLogged = YES;
-            }
-            return;
-        }
-    }
-
-    ac_log("UnityFramework not found in loaded images");
-}
-
-// ==========================================
-// APPLICATION LIFECYCLE
-// ==========================================
-
-static void setup_diagnostics(void) {
-    ac_log("Diagnostic setup started");
+static void RegisterDiagnostics(void) {
+    LOG333(@"RegisterDiagnostics started");
 
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
         object:nil
         queue:[NSOperationQueue mainQueue]
         usingBlock:^(NSNotification *notification) {
-            ac_log("UIApplicationDidBecomeActive");
-            log_loaded_unityframework();
 
-            UIWindow *window = nil;
-
-            for (UIScene *scene in
-                 UIApplication.sharedApplication.connectedScenes) {
-
-                if (scene.activationState !=
-                    UISceneActivationStateForegroundActive) {
-                    continue;
-                }
-
-                if (![scene isKindOfClass:[UIWindowScene class]]) {
-                    continue;
-                }
-
-                UIWindowScene *windowScene = (UIWindowScene *)scene;
-
-                for (UIWindow *candidate in windowScene.windows) {
-                    if (candidate.isKeyWindow &&
-                        candidate.rootViewController) {
-                        window = candidate;
-                        break;
-                    }
-                }
-
-                if (window) break;
-            }
-
-            if (!window) {
-                ac_log("Active key window not found");
-                return;
-            }
-
-            [[LeonButton sharedInstance] createInWindow:window];
+            LOG333(@"Application became active");
+            CheckUnityFramework();
         }];
 
-    ac_log("Diagnostic setup completed");
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationWillResignActiveNotification
+        object:nil
+        queue:[NSOperationQueue mainQueue]
+        usingBlock:^(NSNotification *notification) {
+
+            LOG333(@"Application will resign active");
+        }];
+
+    LOG333(@"Application notifications registered");
 }
 
 // ==========================================
-// LOGOS
+// LOGOS HOOKS
 // ==========================================
 
 %hook UIWindow
@@ -322,11 +290,28 @@ static void setup_diagnostics(void) {
 - (void)makeKeyAndVisible {
     %orig;
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (self.rootViewController) {
-            [[LeonButton sharedInstance] createInWindow:self];
+    LOG333(@"UIWindow makeKeyAndVisible");
+
+    UIWindow *window = self;
+
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(2 * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+
+            if (window &&
+                window.rootViewController &&
+                window.isKeyWindow) {
+
+                LOG333(@"Key window found");
+
+                [[LeonButton sharedInstance]
+                    createInWindow:window];
+
+                CheckUnityFramework();
+            }
         }
-    });
+    );
 }
 
 %end
@@ -337,12 +322,14 @@ static void setup_diagnostics(void) {
 
 %ctor {
     @autoreleasepool {
-        ac_log("333 DYLIB LOADED");
+        LOG333(@"========== 333 LOADED ==========");
 
         %init();
 
-        setup_diagnostics();
+        LOG333(@"Logos initialization completed");
 
-        log_loaded_unityframework();
+        RegisterDiagnostics();
+
+        CheckUnityFramework();
     }
 }
