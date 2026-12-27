@@ -3,6 +3,7 @@
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
+#import <substrate.h>
 #import "Menu.h"
 #import "leon.h"
 
@@ -24,16 +25,6 @@ static void ac_log(const char *fmt, ...) {
     }
 }
 
-// ---------- IL2CPP ----------
-extern "C" {
-    void *il2cpp_domain_get(void);
-    void *il2cpp_domain_assembly_open(void *domain, const char *name);
-    void *il2cpp_assembly_get_image(void *assembly);
-    void *il2cpp_class_from_name(void *image, const char *ns, const char *name);
-    void *il2cpp_class_get_method_from_name(void *klass, const char *name, int argsCount);
-    const char *il2cpp_string_chars(void *str);
-}
-
 // ---------- ОРИГИНАЛЫ ----------
 static void (*orig_ScanLoadCommands)(void);
 static void (*orig_Report)(void *type, void *detail);
@@ -48,9 +39,7 @@ static void hook_ScanLoadCommands(void) {
 }
 
 static void hook_Report(void *type, void *detail) {
-    const char *t = type ? il2cpp_string_chars(type) : "NULL";
-    const char *d = detail ? il2cpp_string_chars(detail) : "NULL";
-    ac_log("Report CALLED: type=%s detail=%s", t, d);
+    ac_log("Report CALLED");
     if (orig_Report) orig_Report(type, detail);
 }
 
@@ -101,7 +90,7 @@ static void install_ac_hooks(void) {
     ac_log("AC hooks installed");
 }
 
-// ---------- КНОПКА (как было) ----------
+// ---------- КНОПКА ----------
 @interface LeonButton : NSObject
 @property (nonatomic, strong) UIButton *button;
 @property (nonatomic, weak) UIWindow *window;
@@ -110,24 +99,92 @@ static void install_ac_hooks(void) {
 @end
 
 @implementation LeonButton
-// ... оставь как в твоём коде ...
+
++ (instancetype)sharedInstance {
+    static LeonButton *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        instance = [[LeonButton alloc] init];
+    });
+    return instance;
+}
+
+- (void)createInWindow:(UIWindow *)window {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self createInWindow:window];
+        });
+        return;
+    }
+    if (!window || !window.rootViewController) return;
+    if (self.button && self.window == window) {
+        [window bringSubviewToFront:self.button];
+        return;
+    }
+    if (self.button) {
+        [self.button removeFromSuperview];
+        self.button = nil;
+    }
+
+    self.window = window;
+    CGFloat size = 60.0;
+    CGRect bounds = window.bounds;
+    CGFloat safeTop = window.safeAreaInsets.top;
+
+    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.button.frame = CGRectMake(CGRectGetWidth(bounds) - size - 20, CGRectGetHeight(bounds) / 2 + safeTop, size, size);
+    self.button.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+
+    NSData *imageData = [[NSData alloc] initWithBase64EncodedString:LEON_BASE64 options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
+    if (image) {
+        [self.button setImage:image forState:UIControlStateNormal];
+    } else {
+        [self.button setTitle:@"L" forState:UIControlStateNormal];
+        self.button.backgroundColor = UIColor.purpleColor;
+    }
+
+    [self.button addTarget:self action:@selector(handleTap) forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(handlePan:)];
+    [self.button addGestureRecognizer:pan];
+
+    [window addSubview:self.button];
+    [window bringSubviewToFront:self.button];
+}
+
+- (void)handleTap {
+    Class menuClass = NSClassFromString(@"Menu");
+    SEL selector = NSSelectorFromString(@"showMenu:");
+    if (menuClass && [menuClass respondsToSelector:selector]) {
+        [menuClass performSelectorOnMainThread:selector withObject:nil waitUntilDone:NO];
+    }
+}
+
+- (void)handlePan:(UIPanGestureRecognizer *)gesture {
+    UIView *view = gesture.view;
+    UIView *superview = view.superview;
+    if (!superview) return;
+
+    CGPoint translation = [gesture translationInView:superview];
+    CGPoint center = view.center;
+    center.x += translation.x;
+    center.y += translation.y;
+
+    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
+    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
+    center.x = MAX(halfWidth, MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x));
+    center.y = MAX(halfHeight, MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y));
+
+    view.center = center;
+    [gesture setTranslation:CGPointZero inView:superview];
+}
+
 @end
 
-%hook UIWindow
-- (void)makeKeyAndVisible {
-    %orig;
-    UIWindow *window = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (window && window.rootViewController && window.isKeyWindow) {
-            [[LeonButton sharedInstance] createInWindow:window];
-        }
-    });
-}
-%end
-
-%ctor {
+// ---------- КОНСТРУКТОР ----------
+__attribute__((constructor))
+static void init_dylib(void) {
     @autoreleasepool {
-        %init();
         ac_log("DYLIB LOADED");
         install_ac_hooks();
     }
