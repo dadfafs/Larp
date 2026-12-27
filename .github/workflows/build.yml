@@ -3,15 +3,20 @@ name: Build Dylib
 
 on:
   push:
+    branches: ["**"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-latest
+    name: Build iOS Tweak
+    runs-on: macos-14
     timeout-minutes: 30
 
     steps:
-      - name: Checkout code
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -23,27 +28,30 @@ jobs:
 
       - name: Install Theos
         run: |
+          sudo mkdir -p /opt/theos
+          sudo chown -R "$(id -u):$(id -g)" /opt/theos
           git clone --recursive https://github.com/theos/theos.git /opt/theos
           echo "THEOS=/opt/theos" >> "$GITHUB_ENV"
 
-      - name: Check environment
+      - name: Verify Theos
         run: |
-          echo "THEOS=$THEOS"
-          which make
+          test -d /opt/theos
+          test -f /opt/theos/makefiles/common.mk
+          echo "Theos installation OK"
           make --version
-          ls -la
-          ls -la /opt/theos
 
-      - name: Build
+      - name: Build package
         run: |
           set -euxo pipefail
           make clean
           make package
 
-      - name: Upload package
+      - name: Upload compiled package
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: compiled-package
+          name: compiled-dylib
           path: packages/*.deb
           if-no-files-found: warn
+          retention-days: 7
+
