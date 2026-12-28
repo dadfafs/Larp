@@ -1,73 +1,38 @@
-#import "Menu.h"
-#import <Metal/Metal.h>
-#import <MetalKit/MetalKit.h>
-#import "imgui.h"
-#import "imgui_impl_metal.h"
-#include <math.h>
-#import <dlfcn.h>
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
-#import <substrate.h>
 #import <string.h>
+#import <stdio.h>
+#import <stdarg.h>
+#import <stdint.h>
+#import <dlfcn.h>
+#import <substrate.h>
+#import "Menu.h"
+#import "leon.h"
 
-// ---------- IL2CPP ----------
-extern "C" {
-    void *il2cpp_domain_get(void);
-    void *il2cpp_domain_assembly_open(void *domain, const char *name);
-    void *il2cpp_assembly_get_image(void *assembly);
-    void *il2cpp_class_from_name(void *image, const char *ns, const char *name);
-    void *il2cpp_class_get_method_from_name(void *klass, const char *name, int argsCount);
-    void *il2cpp_class_get_field_from_name(void *klass, const char *name);
-    void *il2cpp_field_get_value(void *obj, void *field, void *value);
-    void *il2cpp_field_static_get_value(void *field, void *value);
-    void *il2cpp_runtime_invoke(void *method, void *obj, void **params, void *exc);
-    void *il2cpp_object_new(void *klass);
-    const char *il2cpp_string_chars(void *str);
-}
+struct Vector3 { float x, y, z; };
 
-// ---------- ЛОГ ----------
 static void LOG333(NSString *fmt, ...) {
     va_list args; va_start(args, fmt);
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
     va_end(args);
-    NSLog(@"[SILENT] %@", msg);
-}
-
-// ---------- КЛАССЫ ----------
-static void *g_Image = NULL;
-static void *g_PlayerManagerClass = NULL;
-static void *g_PlayerControllerClass = NULL;
-static void *g_BipedMapClass = NULL;
-static void *g_CameraClass = NULL;
-static void *g_TeamEnum = NULL;
-
-static void *GetImage(void) {
-    if (g_Image) return g_Image;
-    void *domain = il2cpp_domain_get();
-    void *asm_ = il2cpp_domain_assembly_open(domain, "Assembly-CSharp");
-    if (!asm_) { LOG333(@"Assembly-CSharp not found"); return NULL; }
-    g_Image = il2cpp_assembly_get_image(asm_);
-    return g_Image;
-}
-
-static void InitClasses(void) {
-    void *img = GetImage();
-    if (!img) return;
-    g_PlayerManagerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerManager");
-    g_PlayerControllerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerController");
-    g_BipedMapClass = il2cpp_class_from_name(img, "", "BipedMap");
-    g_CameraClass = il2cpp_class_from_name(img, "UnityEngine", "Camera");
-    LOG333(@"Classes: PM=%p PC=%p BM=%p Cam=%p", g_PlayerManagerClass, g_PlayerControllerClass, g_BipedMapClass, g_CameraClass);
+    if (!msg) return;
+    NSLog(@"[333] %@", msg);
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!docs) return;
+    NSString *path = [docs stringByAppendingPathComponent:@"3.txt"];
+    FILE *f = fopen(path.fileSystemRepresentation, "a");
+    if (f) { fprintf(f, "%s\n", [msg UTF8String]); fflush(f); fclose(f); }
 }
 
 // ---------- ХУК ВЫСТРЕЛА ----------
-static void (*orig_GunShoot)(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f);
+static void *(*orig_GunShoot)(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) = NULL;
 
-static void hook_GunShoot(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f) {
-    // TODO: подменить v1..v4 на вектор к цели в FOV
-    if (orig_GunShoot) orig_GunShoot(self, list, v1, v2, v3, v4, f);
+static void *hook_GunShoot(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) {
+    if (orig_GunShoot) return orig_GunShoot(self, list, v1, v2, v3, v4, f);
+    return NULL;
 }
 
-// ---------- БАЗА UnityFramework ----------
 static uintptr_t find_unity_base(void) {
     uint32_t count = _dyld_image_count();
     for (uint32_t i = 0; i < count; i++) {
@@ -79,133 +44,134 @@ static uintptr_t find_unity_base(void) {
     return 0;
 }
 
+static bool g_HookAttempted = false;
+
 static void install_hook(void) {
+    if (g_HookAttempted) return;
     uintptr_t base = find_unity_base();
     if (!base) { LOG333(@"UnityFramework not found"); return; }
-    MSHookFunction((void *)(base + 0x170BEA0), (void *)hook_GunShoot, (void **)&orig_GunShoot);
-    LOG333(@"Hook installed at 0x%lx", (unsigned long)(base + 0x170BEA0));
+    g_HookAttempted = true;
+    uintptr_t addr = base + 0x170BEA0;
+    MSHookFunction((void *)addr, (void *)hook_GunShoot, (void **)&orig_GunShoot);
+    LOG333(@"Hook request at %p", (void *)addr);
 }
 
-// ---------- MENU ----------
-@interface Menu () <MTKViewDelegate>
-@property (nonatomic, strong) id<MTLDevice> device;
-@property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
+static void RegisterHooks(void) {
+    static BOOL registered = NO;
+    if (registered) return;
+    registered = YES;
+
+    [[NSNotificationCenter defaultCenter]
+        addObserverForName:UIApplicationDidBecomeActiveNotification
+                    object:nil
+                     queue:[NSOperationQueue mainQueue]
+                usingBlock:^(NSNotification *note) {
+        install_hook();
+    }];
+}
+
+// ---------- КНОПКА ----------
+@interface LeonButton : NSObject
+@property (nonatomic, strong) UIButton *button;
+@property (nonatomic, weak) UIWindow *window;
++ (instancetype)sharedInstance;
+- (void)createInWindow:(UIWindow *)window;
 @end
 
-@implementation Menu
-
-static bool show_skeleton = false;
-static bool show_silent = false;
-static bool show_fov = true;
-static float fov_radius = 100.0f;
-static bool isMenuOpen = false;
-static Menu *sharedMenu = nil;
-
-+ (void)showMenu:(id)sender {
-    if (!sharedMenu) {
-        sharedMenu = [[Menu alloc] init];
-        UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
-        [window addSubview:sharedMenu.view];
-    }
-    isMenuOpen = !isMenuOpen;
-    sharedMenu.view.userInteractionEnabled = isMenuOpen;
+@implementation LeonButton
++ (instancetype)sharedInstance {
+    static LeonButton *instance = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ instance = [[LeonButton alloc] init]; });
+    return instance;
 }
+- (void)createInWindow:(UIWindow *)window {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self createInWindow:window]; });
+        return;
+    }
+    if (!window || !window.rootViewController) return;
+    if (self.button && self.window == window) {
+        [window bringSubviewToFront:self.button];
+        return;
+    }
+    if (self.button) {
+        [self.button removeFromSuperview];
+        self.button = nil;
+    }
+    self.window = window;
+    CGFloat size = 60.0;
+    CGRect bounds = window.bounds;
+    CGFloat safeTop = window.safeAreaInsets.top;
+    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.button.frame = CGRectMake(
+        CGRectGetWidth(bounds) - size - 20,
+        CGRectGetHeight(bounds) / 2 + safeTop,
+        size, size);
+    self.button.autoresizingMask =
+        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    NSData *imageData = [[NSData alloc]
+        initWithBase64EncodedString:LEON_BASE64
+        options:NSDataBase64DecodingIgnoreUnknownCharacters];
+    UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
+    if (image) {
+        [self.button setImage:image forState:UIControlStateNormal];
+    } else {
+        [self.button setTitle:@"L" forState:UIControlStateNormal];
+        self.button.backgroundColor = UIColor.purpleColor;
+    }
+    [self.button addTarget:self
+                    action:@selector(handleTap)
+          forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                action:@selector(handlePan:)];
+    [self.button addGestureRecognizer:pan];
+    [window addSubview:self.button];
+    [window bringSubviewToFront:self.button];
+    LOG333(@"LeonButton created");
+}
+- (void)handleTap {
+    LOG333(@"LeonButton tapped");
+    setupMenu();
+}
+- (void)handlePan:(UIPanGestureRecognizer *)gesture {
+    UIView *view = gesture.view;
+    UIView *superview = view.superview;
+    if (!superview) return;
+    CGPoint translation = [gesture translationInView:superview];
+    CGPoint center = view.center;
+    center.x += translation.x;
+    center.y += translation.y;
+    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
+    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
+    center.x = MAX(halfWidth, MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x));
+    center.y = MAX(halfHeight, MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y));
+    view.center = center;
+    [gesture setTranslation:CGPointZero inView:superview];
+}
+@end
 
-void setupMenu() {}
+%hook UIWindow
+- (void)makeKeyAndVisible {
+    %orig;
+    UIWindow *window = self;
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+            if (window && window.rootViewController && window.isKeyWindow) {
+                [[LeonButton sharedInstance] createInWindow:window];
+            }
+        });
+}
+%end
 
-- (instancetype)init {
-    self = [super init];
-    if (self) {
-        _device = MTLCreateSystemDefaultDevice();
-        _commandQueue = [_device newCommandQueue];
-        IMGUI_CHECKVERSION();
-        ImGui::CreateContext();
-        ImGuiIO& io = ImGui::GetIO();
-        io.Fonts->AddFontDefault();
-        ImGui::StyleColorsDark();
-        ImGui_ImplMetal_Init(_device);
-        InitClasses();
+%ctor {
+    @autoreleasepool {
+        LOG333(@"========== 333 LOADED ==========");
+        %init();
+        LOG333(@"Logos init done");
+        RegisterHooks();
         install_hook();
     }
-    return self;
 }
-
-- (void)loadView {
-    self.view = [[MTKView alloc] initWithFrame:[UIScreen mainScreen].bounds];
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    MTKView *mtkView = (MTKView *)self.view;
-    mtkView.device = self.device;
-    mtkView.delegate = self;
-    mtkView.clearColor = MTLClearColorMake(0, 0, 0, 0);
-    mtkView.backgroundColor = [UIColor clearColor];
-    mtkView.userInteractionEnabled = YES;
-}
-
-- (void)drawInMTKView:(MTKView *)view {
-    ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(view.bounds.size.width, view.bounds.size.height);
-    io.DeltaTime = 1.0f / 60.0f;
-
-    id<MTLCommandBuffer> commandBuffer = [self.commandQueue commandBuffer];
-    MTLRenderPassDescriptor *renderPassDescriptor = view.currentRenderPassDescriptor;
-
-    if (renderPassDescriptor != nil) {
-        id<MTLRenderCommandEncoder> renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
-        ImGui_ImplMetal_NewFrame(renderPassDescriptor);
-        ImGui::NewFrame();
-
-        if (isMenuOpen) {
-            ImGui::Begin("Silent Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
-            ImGui::Checkbox("Skeleton ESP", &show_skeleton);
-            ImGui::Checkbox("Silent Aim", &show_silent);
-            if (show_silent) {
-                ImGui::SliderFloat("FOV", &fov_radius, 10.0f, 300.0f, "%.0f px");
-                ImGui::Checkbox("Show FOV", &show_fov);
-            }
-            ImGui::End();
-        }
-
-        if (show_silent && show_fov) {
-            ImDrawList* bg = ImGui::GetBackgroundDrawList();
-            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-            bg->AddCircle(c, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
-        }
-
-        // TODO: Skeleton (цикл по игрокам + W2S)
-        if (show_skeleton) {
-            ImDrawList* bg = ImGui::GetBackgroundDrawList();
-            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-            bg->AddCircleFilled(c, 5.0f, IM_COL32(0, 255, 0, 255));
-        }
-
-        ImGui::Render();
-        ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), commandBuffer, renderEncoder);
-        [renderEncoder endEncoding];
-        [commandBuffer presentDrawable:view.currentDrawable];
-    }
-    [commandBuffer commit];
-}
-
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!isMenuOpen) return;
-    UITouch *t = touches.anyObject;
-    ImGuiIO& io = ImGui::GetIO();
-    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
-    io.MouseDown[0] = true;
-}
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!isMenuOpen) return;
-    UITouch *t = touches.anyObject;
-    ImGuiIO& io = ImGui::GetIO();
-    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
-}
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
-    if (!isMenuOpen) return;
-    ImGuiIO& io = ImGui::GetIO();
-    io.MouseDown[0] = false;
-}
-- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { }
-@end
