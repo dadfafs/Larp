@@ -4,7 +4,76 @@
 #import "imgui.h"
 #import "imgui_impl_metal.h"
 #include <math.h>
+#import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import <substrate.h>
+#import <string.h>
 
+// ---------- IL2CPP ----------
+extern "C" {
+    void *il2cpp_domain_get(void);
+    void *il2cpp_domain_assembly_open(void *domain, const char *name);
+    void *il2cpp_assembly_get_image(void *assembly);
+    void *il2cpp_class_from_name(void *image, const char *ns, const char *name);
+    void *il2cpp_class_get_method_from_name(void *klass, const char *name, int argsCount);
+    void *il2cpp_class_get_field_from_name(void *klass, const char *name);
+    void *il2cpp_field_get_value(void *obj, void *field, void *value);
+    void *il2cpp_object_new(void *klass);
+    void *il2cpp_runtime_invoke(void *method, void *obj, void **params, void *exc);
+}
+
+// ---------- ЛОГ ----------
+static void LOG333(NSString *fmt, ...) {
+    va_list args; va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+    NSLog(@"[SILENT] %@", msg);
+}
+
+// ---------- ПОИСК КЛАССОВ ----------
+static void *g_Assembly = NULL;
+static void *g_Image = NULL;
+
+static void *GetImage(void) {
+    if (g_Image) return g_Image;
+    void *domain = il2cpp_domain_get();
+    g_Assembly = il2cpp_domain_assembly_open(domain, "Assembly-CSharp");
+    if (!g_Assembly) { LOG333(@"Assembly-CSharp not found"); return NULL; }
+    g_Image = il2cpp_assembly_get_image(g_Assembly);
+    return g_Image;
+}
+
+// ---------- ХУК ВЫСТРЕЛА ----------
+static void (*orig_GunShoot)(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f);
+
+// хук: подменяем направление (v2) на цель в FOV
+static void hook_GunShoot(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f) {
+    // TODO: найти цель в FOV, подменить v2/v3 на направление к цели
+    if (orig_GunShoot) orig_GunShoot(self, list, v1, v2, v3, v4, f);
+}
+
+// ---------- УСТАНОВКА ХУКА ----------
+static uintptr_t find_unity_base(void) {
+    uint32_t count = _dyld_image_count();
+    for (uint32_t i = 0; i < count; i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "UnityFramework")) {
+            return (uintptr_t)_dyld_get_image_header(i);
+        }
+    }
+    return 0;
+}
+
+static void install_hook(void) {
+    uintptr_t base = find_unity_base();
+    if (!base) { LOG333(@"UnityFramework not found"); return; }
+
+    // GunController::DGDEAGFDEEBAHCF — 0x170BEA0
+    MSHookFunction((void *)(base + 0x170BEA0), (void *)hook_GunShoot, (void **)&orig_GunShoot);
+    LOG333(@"Hook installed at 0x%lx", (unsigned long)(base + 0x170BEA0));
+}
+
+// ---------- MENU ----------
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
@@ -12,10 +81,10 @@
 
 @implementation Menu
 
-static bool show_wh = false;
+static bool show_skeleton = false;
 static bool show_silent = false;
 static bool show_fov = true;
-static float fov_radius = 50.0f;
+static float fov_radius = 100.0f;
 static bool isMenuOpen = false;
 static Menu *sharedMenu = nil;
 
@@ -27,10 +96,6 @@ static Menu *sharedMenu = nil;
     }
     isMenuOpen = !isMenuOpen;
     sharedMenu.view.userInteractionEnabled = isMenuOpen;
-    UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
-    for (UIView *v in window.subviews) {
-        if ([v isKindOfClass:[UIButton class]]) [window bringSubviewToFront:v];
-    }
 }
 
 void setupMenu() {}
@@ -43,11 +108,10 @@ void setupMenu() {}
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         ImGuiIO& io = ImGui::GetIO();
-        NSString *fontPath = [[NSBundle mainBundle] pathForResource:@"Samson" ofType:@"ttf"];
-        if (fontPath) io.Fonts->AddFontFromFileTTF([fontPath UTF8String], 18.0f);
-        else io.Fonts->AddFontDefault();
+        io.Fonts->AddFontDefault();
         ImGui::StyleColorsDark();
         ImGui_ImplMetal_Init(_device);
+        install_hook();
     }
     return self;
 }
@@ -69,7 +133,6 @@ void setupMenu() {}
 - (void)drawInMTKView:(MTKView *)view {
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2(view.bounds.size.width, view.bounds.size.height);
-    io.DisplayFramebufferScale = ImVec2(UIScreen.mainScreen.scale, UIScreen.mainScreen.scale);
     io.DeltaTime = 1.0f / 60.0f;
 
     id<MTLCommandBuffer> commandBuffer = [self.commandQueue commandBuffer];
@@ -80,66 +143,33 @@ void setupMenu() {}
         ImGui_ImplMetal_NewFrame(renderPassDescriptor);
         ImGui::NewFrame();
 
-        ImGuiStyle& style = ImGui::GetStyle();
-        style.WindowRounding = 10.0f;
-        style.FrameRounding = 5.0f;
-        style.WindowBorderSize = 2.0f;
-        ImVec4 purple = ImVec4(0.6f, 0.2f, 1.0f, 1.0f);
-        ImVec4 bgColor = ImVec4(0.05f, 0.0f, 0.1f, 0.95f);
-        style.Colors[ImGuiCol_WindowBg] = bgColor;
-        style.Colors[ImGuiCol_Border] = purple;
-        style.Colors[ImGuiCol_CheckMark] = purple;
-        style.Colors[ImGuiCol_SliderGrab] = purple;
-        style.Colors[ImGuiCol_FrameBg] = ImVec4(0.1f, 0.1f, 0.1f, 1.0f);
-
         if (isMenuOpen) {
-            ImGui::SetNextWindowSize(ImVec2(280, 200), ImGuiCond_FirstUseEver);
-            ImGui::Begin("Drop Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
-            ImDrawList* drawList = ImGui::GetWindowDrawList();
-            ImVec2 p = ImGui::GetWindowPos();
-            ImVec2 size = ImGui::GetWindowSize();
-            ImGui::Dummy(ImVec2(0, 5));
-            ImGui::Indent(10.0f);
-            ImGui::TextColored(purple, "Standoff 2 Private");
-            ImGui::Separator();
-            ImGui::Checkbox("Skeleton (Wallhack)", &show_wh);
+            ImGui::Begin("Silent Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
+            ImGui::Checkbox("Skeleton ESP", &show_skeleton);
             ImGui::Checkbox("Silent Aim", &show_silent);
             if (show_silent) {
-                ImGui::SetNextItemWidth(110);
-                ImGui::SliderFloat("FOV Radius", &fov_radius, 10.0f, 200.0f, "%.0f px");
+                ImGui::SliderFloat("FOV", &fov_radius, 10.0f, 300.0f, "%.0f px");
                 ImGui::Checkbox("Show FOV", &show_fov);
             }
-            ImGui::Unindent(10.0f);
             ImGui::End();
         }
 
         // FOV circle
         if (show_silent && show_fov) {
-            ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
-            ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-            bgDrawList->AddCircle(center, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
-        }
-
-        // --- SKELETON (ESP) ---
-        if (show_wh) {
             ImDrawList* bg = ImGui::GetBackgroundDrawList();
-            // TODO: Здесь нужна логика чтения игроков и W2S.
-            // Пока заглушка: рисуем крест в центре, чтобы было видно, что чекбокс работает.
-            ImVec2 center = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
-            bg->AddCircleFilled(center, 5.0f, IM_COL32(0, 255, 0, 255));
+            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
+            bg->AddCircle(c, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
         }
 
-        // --- SILENT AIM ---
-        if (show_silent) {
-            // TODO: Здесь нужна логика:
-            // 1. Найти ближайшего врага в пределах fov_radius.
-            // 2. Если враг есть — подменить направление выстрела (хук на Raycast/Shoot).
-            // Пока заглушка: просто ничего не делаем.
+        // Skeleton (заглушка — TODO: цикл по игрокам + W2S)
+        if (show_skeleton) {
+            ImDrawList* bg = ImGui::GetBackgroundDrawList();
+            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
+            bg->AddCircleFilled(c, 5.0f, IM_COL32(0, 255, 0, 255));
         }
 
         ImGui::Render();
-        ImDrawData *drawData = ImGui::GetDrawData();
-        ImGui_ImplMetal_RenderDrawData(drawData, commandBuffer, renderEncoder);
+        ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), commandBuffer, renderEncoder);
         [renderEncoder endEncoding];
         [commandBuffer presentDrawable:view.currentDrawable];
     }
