@@ -1,161 +1,207 @@
+
 #import <UIKit/UIKit.h>
-#import <Foundation/Foundation.h>
-#import <mach-o/dyld.h>
-#import <string.h>
-#import <stdio.h>
-#import <stdarg.h>
-#import <stdint.h>
-#import <dlfcn.h>
-#import <substrate.h>
-#import "Menu.h"
-#import "leon.h"
+#import <Metal/Metal.h>
+#import <MetalKit/MetalKit.h>
 
-struct Vector3 { float x, y, z; };
+#import "imgui.h"
+#import "imgui_impl_metal.h"
 
-static void LOG333(NSString *fmt, ...) {
-    va_list args; va_start(args, fmt);
-    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
-    va_end(args);
-    if (!msg) return;
-    NSLog(@"[333] %@", msg);
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    if (!docs) return;
-    NSString *path = [docs stringByAppendingPathComponent:@"3.txt"];
-    FILE *f = fopen(path.fileSystemRepresentation, "a");
-    if (f) { fprintf(f, "%s\n", [msg UTF8String]); fflush(f); fclose(f); }
-}
+#include <math.h>
+#include <string.h>
 
-// ---------- ХУК ВЫСТРЕЛА ----------
-static void *(*orig_GunShoot)(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) = NULL;
+// Внешнее состояние из Tweak.xm
+extern struct EngineState {
+    NSInteger status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+} g_EngineState;
 
-static void *hook_GunShoot(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) {
-    if (orig_GunShoot) return orig_GunShoot(self, list, v1, v2, v3, v4, f);
-    return NULL;
-}
+// Внутри @interface Menu () оставь свои свойства:
+// device
+// commandQueue
 
-static uintptr_t find_unity_base(void) {
-    uint32_t count = _dyld_image_count();
-    for (uint32_t i = 0; i < count; i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, "UnityFramework")) {
-            return (uintptr_t)_dyld_get_image_header(i);
-        }
-    }
-    return 0;
-}
+// Внутри @implementation Menu оставь свои переменные:
+static bool show_wh = false;
+static bool show_aim = false;
+static bool show_silent = false;
+static bool show_fov = true;
+static float fov_radius = 50.0f;
+static bool isMenuOpen = false;
 
-static bool g_HookAttempted = false;
-static void install_hook(void) {
-    if (g_HookAttempted) return;
-    g_HookAttempted = true;
-    uintptr_t base = find_unity_base();
-    if (!base) { LOG333(@"UnityFramework not found"); return; }
-    uintptr_t addr = base + 0x170BEA0;
-    MSHookFunction((void *)addr, (void *)hook_GunShoot, (void **)&orig_GunShoot);
-    LOG333(@"Hook request at %p", (void *)addr);
-}
+// Внутри drawInMTKView: после ImGui::Begin(...)
 
-// ---------- КНОПКА ----------
-@interface LeonButton : NSObject
-@property (nonatomic, strong) UIButton *button;
-@property (nonatomic, weak) UIWindow *window;
-+ (instancetype)sharedInstance;
-- (void)createInWindow:(UIWindow *)window;
-@end
+ImDrawList* drawList = ImGui::GetWindowDrawList();
+ImVec2 p = ImGui::GetWindowPos();
+ImVec2 size = ImGui::GetWindowSize();
+float time = ImGui::GetTime();
 
-@implementation LeonButton
-+ (instancetype)sharedInstance {
-    static LeonButton *instance = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ instance = [[LeonButton alloc] init]; });
-    return instance;
-}
-- (void)createInWindow:(UIWindow *)window {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self createInWindow:window]; });
-        return;
-    }
-    if (!window || !window.rootViewController) return;
-    if (self.button && self.window == window) {
-        [window bringSubviewToFront:self.button];
-        return;
-    }
-    if (self.button) {
-        [self.button removeFromSuperview];
-        self.button = nil;
-    }
-    self.window = window;
-    CGFloat size = 60.0;
-    CGRect bounds = window.bounds;
-    CGFloat safeTop = window.safeAreaInsets.top;
-    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.button.frame = CGRectMake(
-        CGRectGetWidth(bounds) - size - 20,
-        CGRectGetHeight(bounds) / 2 + safeTop,
-        size, size);
-    self.button.autoresizingMask =
-        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
-    NSData *imageData = [[NSData alloc]
-        initWithBase64EncodedString:LEON_BASE64
-        options:NSDataBase64DecodingIgnoreUnknownCharacters];
-    UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
-    if (image) {
-        [self.button setImage:image forState:UIControlStateNormal];
-    } else {
-        [self.button setTitle:@"L" forState:UIControlStateNormal];
-        self.button.backgroundColor = UIColor.purpleColor;
-    }
-    [self.button addTarget:self
-                    action:@selector(handleTap)
-          forControlEvents:UIControlEventTouchUpInside];
-    UIPanGestureRecognizer *pan =
-        [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                                action:@selector(handlePan:)];
-    [self.button addGestureRecognizer:pan];
-    [window addSubview:self.button];
-    [window bringSubviewToFront:self.button];
-    LOG333(@"LeonButton created");
-}
-- (void)handleTap {
-    LOG333(@"LeonButton tapped");
-    setupMenu();
-}
-- (void)handlePan:(UIPanGestureRecognizer *)gesture {
-    UIView *view = gesture.view;
-    UIView *superview = view.superview;
-    if (!superview) return;
-    CGPoint translation = [gesture translationInView:superview];
-    CGPoint center = view.center;
-    center.x += translation.x;
-    center.y += translation.y;
-    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
-    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
-    center.x = MAX(halfWidth, MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x));
-    center.y = MAX(halfHeight, MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y));
-    view.center = center;
-    [gesture setTranslation:CGPointZero inView:superview];
-}
-@end
+for (int i = 0; i < 3; i++) {
+    float offset = time * 1.5f + i * 1.0f;
 
-%hook UIWindow
-- (void)makeKeyAndVisible {
-    %orig;
-    UIWindow *window = self;
-    dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-            if (window && window.rootViewController && window.isKeyWindow) {
-                [[LeonButton sharedInstance] createInWindow:window];
-            }
-        });
-}
-%end
+    ImVec2 prevPoint = ImVec2(
+        p.x,
+        p.y + size.y * 0.8f + sin(offset) * 15
+    );
 
-%ctor {
-    @autoreleasepool {
-        LOG333(@"========== 333 LOADED ==========");
-        %init();
-        LOG333(@"Logos init done");
-        install_hook();
+    for (float x = 0; x <= size.x; x += 5.0f) {
+        float y = p.y + size.y * 0.8f
+            + sin(x * 0.03f + offset) * 15
+            + (i * 10);
+
+        ImVec2 currentPoint = ImVec2(p.x + x, y);
+
+        drawList->AddLine(
+            prevPoint,
+            currentPoint,
+            IM_COL32(150, 50, 255, 80),
+            2.0f
+        );
+
+        prevPoint = currentPoint;
     }
 }
+
+ImGui::Dummy(ImVec2(0, 5));
+ImGui::Indent(10.0f);
+
+ImGui::TextColored(purple, "Standoff 2 Private");
+ImGui::Separator();
+
+ImGui::Checkbox("Wallhack", &show_wh);
+ImGui::Checkbox("Aimbot", &show_aim);
+
+if (show_aim) {
+    ImGui::Checkbox("Skeleton (Wallhack)", &show_wh);
+    ImGui::Checkbox("Silent Aim", &show_silent);
+
+    if (show_silent) {
+        ImGui::SetNextItemWidth(110);
+
+        ImGui::SliderFloat(
+            "Radius",
+            &fov_radius,
+            10.0f,
+            100.0f,
+            "%.0f px"
+        );
+
+        ImGui::SliderFloat(
+            "FOV Radius",
+            &fov_radius,
+            10.0f,
+            200.0f,
+            "%.0f px"
+        );
+
+        ImGui::Checkbox("Show FOV", &show_fov);
+    }
+}
+
+// Читаем состояние из g_EngineState
+BOOL initialized = g_EngineState.initialized;
+BOOL setupCompleted = g_EngineState.setupCompleted;
+int failed = g_EngineState.failed;
+
+char errorBuf[512] = {0};
+
+strncpy(
+    errorBuf,
+    g_EngineState.error,
+    sizeof(errorBuf) - 1
+);
+
+// Окно с ошибкой
+if (failed > 0) {
+    ImGui::Separator();
+
+    ImGui::TextColored(
+        ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
+        "Hook errors: %d",
+        failed
+    );
+
+    ImGui::TextWrapped(
+        "%s",
+        errorBuf[0]
+            ? errorBuf
+            : "Hook failed; details unavailable."
+    );
+
+    if (!setupCompleted) {
+        ImGui::TextDisabled(
+            "Hook setup still running..."
+        );
+    }
+}
+
+ImGui::Unindent(10.0f);
+
+// Индикатор в меню
+{
+    ImVec2 pos = ImVec2(
+        p.x + size.x - 20,
+        p.y + 20
+    );
+
+    ImU32 color = initialized
+        ? IM_COL32(0, 255, 0, 255)
+        : IM_COL32(255, 0, 0, 255);
+
+    drawList->AddCircleFilled(pos, 6.0f, color);
+}
+
+ImGui::End();
+
+// FOV circle
+if (show_aim && show_fov) {
+    ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
+
+    ImVec2 center = ImVec2(
+        io.DisplaySize.x / 2,
+        io.DisplaySize.y / 2
+    );
+
+    bgDrawList->AddCircle(
+        center,
+        fov_radius,
+        IM_COL32(153, 51, 255, 255),
+        64,
+        2.0f
+    );
+}
+
+// SKELETON (ESP)
+if (show_wh) {
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+
+    // TODO: Здесь нужна логика чтения игроков и W2S.
+    ImVec2 center = ImVec2(
+        io.DisplaySize.x / 2,
+        io.DisplaySize.y / 2
+    );
+
+    bg->AddCircleFilled(
+        center,
+        5.0f,
+        IM_COL32(0, 255, 0, 255)
+    );
+}
+
+// SILENT AIM
+if (show_silent) {
+    // TODO: Здесь оставлена исходная точка расширения.
+    // Игровая логика не реализована.
+}
+
+ImGui::Render();
+
+ImDrawData* drawData = ImGui::GetDrawData();
+
+ImGui_ImplMetal_RenderDrawData(
+    drawData,
+    commandBuffer,
+    renderEncoder
+);
