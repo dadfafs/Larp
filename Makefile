@@ -16,7 +16,7 @@ TWEAK_NAME = 333
     imgui_impl_metal.mm
 
 333_CFLAGS = -fobjc-arc -I. -Wno-everything
-333_CCFLAGS = -std=c++17 -fobjc-arc -I. -Wno-everything
+333_CXXFLAGS = -std=c++17 -fobjc-arc -I. -Wno-everything
 
 333_FRAMEWORKS = \
     UIKit \
