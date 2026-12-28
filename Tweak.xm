@@ -1,564 +1,211 @@
-
-#import <UIKit/UIKit.h>
-#import <Foundation/Foundation.h>
-#import <mach-o/dyld.h>
-#import <string.h>
-#import <stdio.h>
-#import <stdarg.h>
-#import <stdint.h>
-#import <dlfcn.h>
-#import <mach/mach.h>
-#import <sys/mman.h>
-#import <libkern/OSCacheControl.h>
-#import <substrate.h>
-
 #import "Menu.h"
-#import "leon.h"
+#import <Metal/Metal.h>
+#import <MetalKit/MetalKit.h>
+#import "imgui.h"
+#import "imgui_impl_metal.h"
+#include <math.h>
+#import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import <substrate.h>
+#import <string.h>
 
-#ifndef PAGE_SIZE
-#define PAGE_SIZE 4096
-#endif
-
-// ==========================================
-// ENGINE STATUS
-// ==========================================
-
-typedef NS_ENUM(NSInteger, EngineStatus) {
-    EngineStatus_NotStarted = 0,
-    EngineStatus_Initializing,
-    EngineStatus_OK,
-    EngineStatus_UnityNotFound,
-    EngineStatus_Failed
-};
-
-typedef struct {
-    EngineStatus status;
-    BOOL initialized;
-    BOOL setupCompleted;
-    int attempted;
-    int failed;
-    char error[512];
-} EngineState;
-
-EngineState g_EngineState = {
-    EngineStatus_OK, YES, YES, 14, 0, {0}
-};
-
-// ==========================================
-// FILE LOGGING
-// ==========================================
-
-static void LOG333(NSString *format, ...) {
-    if (!format) return;
-
-    va_list args;
-    va_start(args, format);
-
-    NSString *message =
-        [[NSString alloc] initWithFormat:format arguments:args];
-
-    va_end(args);
-
-    if (!message) message = @"<invalid message>";
-
-    NSString *line = [NSString stringWithFormat:
-        @"[%@] %@\n",
-        [NSDate date],
-        message
-    ];
-
-    NSLog(@"[333] %@", message);
-
-    NSString *documents =
-        NSSearchPathForDirectoriesInDomains(
-            NSDocumentDirectory,
-            NSUserDomainMask,
-            YES
-        ).firstObject;
-
-    if (!documents) {
-        NSLog(@"[333] Documents directory unavailable");
-        return;
-    }
-
-    NSString *path =
-        [documents stringByAppendingPathComponent:@"3.txt"];
-
-    FILE *file = fopen(path.fileSystemRepresentation, "a");
-
-    if (file) {
-        fprintf(file, "%s", line.UTF8String);
-        fflush(file);
-        fclose(file);
-    } else {
-        NSLog(@"[333] Cannot open log file: %@", path);
-    }
+// ---------- IL2CPP ----------
+extern "C" {
+    void *il2cpp_domain_get(void);
+    void *il2cpp_domain_assembly_open(void *domain, const char *name);
+    void *il2cpp_assembly_get_image(void *assembly);
+    void *il2cpp_class_from_name(void *image, const char *ns, const char *name);
+    void *il2cpp_class_get_method_from_name(void *klass, const char *name, int argsCount);
+    void *il2cpp_class_get_field_from_name(void *klass, const char *name);
+    void *il2cpp_field_get_value(void *obj, void *field, void *value);
+    void *il2cpp_field_static_get_value(void *field, void *value);
+    void *il2cpp_runtime_invoke(void *method, void *obj, void **params, void *exc);
+    void *il2cpp_object_new(void *klass);
+    const char *il2cpp_string_chars(void *str);
 }
 
-// ==========================================
-// UNITYFRAMEWORK DIAGNOSTICS
-// ==========================================
+// ---------- ЛОГ ----------
+static void LOG333(NSString *fmt, ...) {
+    va_list args; va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+    NSLog(@"[SILENT] %@", msg);
+}
 
-static uintptr_t g_UnityBase = 0;
+// ---------- КЛАССЫ ----------
+static void *g_Image = NULL;
+static void *g_PlayerManagerClass = NULL;
+static void *g_PlayerControllerClass = NULL;
+static void *g_BipedMapClass = NULL;
+static void *g_CameraClass = NULL;
+static void *g_TeamEnum = NULL;
 
-static uintptr_t FindUnityBase(void) {
-    if (g_UnityBase != 0) {
-        return g_UnityBase;
-    }
+static void *GetImage(void) {
+    if (g_Image) return g_Image;
+    void *domain = il2cpp_domain_get();
+    void *asm_ = il2cpp_domain_assembly_open(domain, "Assembly-CSharp");
+    if (!asm_) { LOG333(@"Assembly-CSharp not found"); return NULL; }
+    g_Image = il2cpp_assembly_get_image(asm_);
+    return g_Image;
+}
 
+static void InitClasses(void) {
+    void *img = GetImage();
+    if (!img) return;
+    g_PlayerManagerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerManager");
+    g_PlayerControllerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerController");
+    g_BipedMapClass = il2cpp_class_from_name(img, "", "BipedMap");
+    g_CameraClass = il2cpp_class_from_name(img, "UnityEngine", "Camera");
+    LOG333(@"Classes: PM=%p PC=%p BM=%p Cam=%p", g_PlayerManagerClass, g_PlayerControllerClass, g_BipedMapClass, g_CameraClass);
+}
+
+// ---------- ХУК ВЫСТРЕЛА ----------
+static void (*orig_GunShoot)(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f);
+
+static void hook_GunShoot(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f) {
+    // TODO: подменить v1..v4 на вектор к цели в FOV
+    if (orig_GunShoot) orig_GunShoot(self, list, v1, v2, v3, v4, f);
+}
+
+// ---------- БАЗА UnityFramework ----------
+static uintptr_t find_unity_base(void) {
     uint32_t count = _dyld_image_count();
-
     for (uint32_t i = 0; i < count; i++) {
         const char *name = _dyld_get_image_name(i);
-
         if (name && strstr(name, "UnityFramework")) {
-            const struct mach_header *header =
-                _dyld_get_image_header(i);
-
-            if (!header) continue;
-
-            g_UnityBase = (uintptr_t)header;
-
-            LOG333(
-                @"UnityFramework found: %s",
-                [NSString stringWithUTF8String:name]
-            );
-
-            LOG333(
-                @"UnityFramework runtime base: 0x%lx",
-                (unsigned long)g_UnityBase
-            );
-
-            return g_UnityBase;
+            return (uintptr_t)_dyld_get_image_header(i);
         }
     }
-
     return 0;
 }
 
-static void CheckUnityFramework(void) {
-    if (FindUnityBase()) {
-        LOG333(@"UnityFramework is available");
-    } else {
-        LOG333(@"UnityFramework not found yet");
-    }
+static void install_hook(void) {
+    uintptr_t base = find_unity_base();
+    if (!base) { LOG333(@"UnityFramework not found"); return; }
+    MSHookFunction((void *)(base + 0x170BEA0), (void *)hook_GunShoot, (void **)&orig_GunShoot);
+    LOG333(@"Hook installed at 0x%lx", (unsigned long)(base + 0x170BEA0));
 }
 
-// ==========================================
-// ANTI-CHEAT OBSERVATION
-// ==========================================
-
-// Оригинальные функции
-static void (*orig_ScanLoadCommands)(void);
-static void (*orig_Report)(void *type, void *detail);
-
-static void (*orig_AntiCheat_FBGDAHCFGFDFCCD)(void *self);
-static void (*orig_AntiCheat_DFGGDBEHCEGBAED)(void *self);
-static void (*orig_AntiCheat_GCHEFGHGDBCFHGC)(void *self);
-
-// Обёртки сохраняют исходные аргументы и вызывают оригинал.
-
-static void hook_ScanLoadCommands(void) {
-    LOG333(@"ScanLoadCommands CALLED");
-
-    if (orig_ScanLoadCommands) {
-        orig_ScanLoadCommands();
-    } else {
-        LOG333(@"ScanLoadCommands original pointer is NULL");
-    }
-}
-
-static void hook_Report(void *type, void *detail) {
-    LOG333(@"Report CALLED");
-
-    if (orig_Report) {
-        orig_Report(type, detail);
-    } else {
-        LOG333(@"Report original pointer is NULL");
-    }
-}
-
-static void hook_AntiCheat_FBGDAHCFGFDFCCD(void *self) {
-    LOG333(@"AntiCheatManager::FBGDAHCFGFDFCCD CALLED");
-
-    if (orig_AntiCheat_FBGDAHCFGFDFCCD) {
-        orig_AntiCheat_FBGDAHCFGFDFCCD(self);
-    }
-}
-
-static void hook_AntiCheat_DFGGDBEHCEGBAED(void *self) {
-    LOG333(@"AntiCheatManager::DFGGDBEHCEGBAED CALLED");
-
-    if (orig_AntiCheat_DFGGDBEHCEGBAED) {
-        orig_AntiCheat_DFGGDBEHCEGBAED(self);
-    }
-}
-
-static void hook_AntiCheat_GCHEFGHGDBCFHGC(void *self) {
-    LOG333(@"AntiCheatManager::GCHEFGHGDBCFHGC CALLED");
-
-    if (orig_AntiCheat_GCHEFGHGDBCFHGC) {
-        orig_AntiCheat_GCHEFGHGDBCFHGC(self);
-    }
-}
-
-// ==========================================
-// HOOK INSTALLATION STATE
-// ==========================================
-
-static BOOL g_HooksAttempted = NO;
-static BOOL g_HooksInstalled = NO;
-
-static void InstallAntiCheatHooks(void) {
-
-    // Все операции установки выполняются на главном потоке.
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            InstallAntiCheatHooks();
-        });
-        return;
-    }
-
-    if (g_HooksInstalled) {
-        return;
-    }
-
-    if (g_HooksAttempted) {
-        LOG333(@"Hook installation already attempted");
-        return;
-    }
-
-    uintptr_t base = FindUnityBase();
-
-    if (!base) {
-        LOG333(@"InstallAntiCheatHooks: UnityFramework not found");
-        return;
-    }
-
-    LOG333(
-        @"Starting hook installation, base = 0x%lx",
-        (unsigned long)base
-    );
-
-    // Не допускаем повторных попыток установки.
-    g_HooksAttempted = YES;
-
-    // Важно: смещения должны соответствовать именно этой версии
-    // UnityFramework и быть проверены по Mach-O.
-
-    MSHookFunction(
-        (void *)(base + 0x184C970),
-        (void *)hook_ScanLoadCommands,
-        (void **)&orig_ScanLoadCommands
-    );
-
-    MSHookFunction(
-        (void *)(base + 0x184C2C0),
-        (void *)hook_Report,
-        (void **)&orig_Report
-    );
-
-    MSHookFunction(
-        (void *)(base + 0x1849068),
-        (void *)hook_AntiCheat_FBGDAHCFGFDFCCD,
-        (void **)&orig_AntiCheat_FBGDAHCFGFDFCCD
-    );
-
-    MSHookFunction(
-        (void *)(base + 0x1849CF4),
-        (void *)hook_AntiCheat_DFGGDBEHCEGBAED,
-        (void **)&orig_AntiCheat_DFGGDBEHCEGBAED
-    );
-
-    MSHookFunction(
-        (void *)(base + 0x184A170),
-        (void *)hook_AntiCheat_GCHEFGHGDBCFHGC,
-        (void **)&orig_AntiCheat_GCHEFGHGDBCFHGC
-    );
-
-    // Проверяем, что Substrate вернул оригинальные указатели.
-    BOOL allValid =
-        orig_ScanLoadCommands != NULL &&
-        orig_Report != NULL &&
-        orig_AntiCheat_FBGDAHCFGFDFCCD != NULL &&
-        orig_AntiCheat_DFGGDBEHCEGBAED != NULL &&
-        orig_AntiCheat_GCHEFGHGDBCFHGC != NULL;
-
-    if (allValid) {
-        g_HooksInstalled = YES;
-        LOG333(@"All five original function pointers are available");
-    } else {
-        LOG333(@"WARNING: one or more original function pointers are NULL");
-
-        LOG333(
-            @"Pointers: Scan=%d Report=%d AC1=%d AC2=%d AC3=%d",
-            orig_ScanLoadCommands != NULL,
-            orig_Report != NULL,
-            orig_AntiCheat_FBGDAHCFGFDFCCD != NULL,
-            orig_AntiCheat_DFGGDBEHCEGBAED != NULL,
-            orig_AntiCheat_GCHEFGHGDBCFHGC != NULL
-        );
-    }
-
-    LOG333(@"Hook installation routine completed");
-}
-
-// ==========================================
-// LEON BUTTON
-// ==========================================
-
-@interface LeonButton : NSObject
-
-@property (nonatomic, strong) UIButton *button;
-@property (nonatomic, weak) UIWindow *window;
-
-+ (instancetype)sharedInstance;
-- (void)createInWindow:(UIWindow *)window;
-
+// ---------- MENU ----------
+@interface Menu () <MTKViewDelegate>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
 @end
 
-@implementation LeonButton
+@implementation Menu
 
-+ (instancetype)sharedInstance {
-    static LeonButton *instance = nil;
-    static dispatch_once_t onceToken;
+static bool show_skeleton = false;
+static bool show_silent = false;
+static bool show_fov = true;
+static float fov_radius = 100.0f;
+static bool isMenuOpen = false;
+static Menu *sharedMenu = nil;
 
-    dispatch_once(&onceToken, ^{
-        instance = [[LeonButton alloc] init];
-    });
-
-    return instance;
++ (void)showMenu:(id)sender {
+    if (!sharedMenu) {
+        sharedMenu = [[Menu alloc] init];
+        UIWindow *window = [UIApplication sharedApplication].windows.firstObject;
+        [window addSubview:sharedMenu.view];
+    }
+    isMenuOpen = !isMenuOpen;
+    sharedMenu.view.userInteractionEnabled = isMenuOpen;
 }
 
-- (void)createInWindow:(UIWindow *)window {
+void setupMenu() {}
 
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self createInWindow:window];
-        });
-        return;
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _device = MTLCreateSystemDefaultDevice();
+        _commandQueue = [_device newCommandQueue];
+        IMGUI_CHECKVERSION();
+        ImGui::CreateContext();
+        ImGuiIO& io = ImGui::GetIO();
+        io.Fonts->AddFontDefault();
+        ImGui::StyleColorsDark();
+        ImGui_ImplMetal_Init(_device);
+        InitClasses();
+        install_hook();
     }
-
-    if (!window || !window.rootViewController) {
-        LOG333(@"LeonButton: invalid window");
-        return;
-    }
-
-    if (self.button && self.window == window) {
-        [window bringSubviewToFront:self.button];
-        return;
-    }
-
-    if (self.button) {
-        [self.button removeFromSuperview];
-        self.button = nil;
-    }
-
-    self.window = window;
-
-    CGFloat size = 60.0;
-    CGRect bounds = window.bounds;
-    CGFloat safeTop = window.safeAreaInsets.top;
-
-    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
-
-    self.button.frame = CGRectMake(
-        CGRectGetWidth(bounds) - size - 20,
-        CGRectGetHeight(bounds) / 2 + safeTop,
-        size,
-        size
-    );
-
-    self.button.autoresizingMask =
-        UIViewAutoresizingFlexibleLeftMargin |
-        UIViewAutoresizingFlexibleTopMargin;
-
-    NSData *imageData = [[NSData alloc]
-        initWithBase64EncodedString:LEON_BASE64
-        options:NSDataBase64DecodingIgnoreUnknownCharacters
-    ];
-
-    UIImage *image =
-        imageData ? [UIImage imageWithData:imageData] : nil;
-
-    if (image) {
-        [self.button setImage:image forState:UIControlStateNormal];
-    } else {
-        [self.button setTitle:@"L" forState:UIControlStateNormal];
-        self.button.backgroundColor = UIColor.purpleColor;
-    }
-
-    [self.button addTarget:self
-                    action:@selector(handleTap)
-          forControlEvents:UIControlEventTouchUpInside];
-
-    UIPanGestureRecognizer *pan =
-        [[UIPanGestureRecognizer alloc]
-            initWithTarget:self
-            action:@selector(handlePan:)
-        ];
-
-    [self.button addGestureRecognizer:pan];
-
-    [window addSubview:self.button];
-    [window bringSubviewToFront:self.button];
-
-    LOG333(@"LeonButton created");
+    return self;
 }
 
-- (void)handleTap {
-
-    LOG333(@"LeonButton tapped");
-
-    Class menuClass = NSClassFromString(@"Menu");
-    SEL selector = NSSelectorFromString(@"showMenu:");
-
-    if (menuClass && [menuClass respondsToSelector:selector]) {
-
-        [menuClass performSelectorOnMainThread:selector
-                                    withObject:nil
-                                 waitUntilDone:NO];
-
-        LOG333(@"Menu showMenu called");
-
-    } else {
-        LOG333(@"Menu class or selector not found");
-    }
+- (void)loadView {
+    self.view = [[MTKView alloc] initWithFrame:[UIScreen mainScreen].bounds];
 }
 
-- (void)handlePan:(UIPanGestureRecognizer *)gesture {
-
-    UIView *view = gesture.view;
-    UIView *superview = view.superview;
-
-    if (!superview) return;
-
-    CGPoint translation = [gesture translationInView:superview];
-    CGPoint center = view.center;
-
-    center.x += translation.x;
-    center.y += translation.y;
-
-    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
-    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
-
-    center.x = MAX(
-        halfWidth,
-        MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x)
-    );
-
-    center.y = MAX(
-        halfHeight,
-        MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y)
-    );
-
-    view.center = center;
-
-    [gesture setTranslation:CGPointZero inView:superview];
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    MTKView *mtkView = (MTKView *)self.view;
+    mtkView.device = self.device;
+    mtkView.delegate = self;
+    mtkView.clearColor = MTLClearColorMake(0, 0, 0, 0);
+    mtkView.backgroundColor = [UIColor clearColor];
+    mtkView.userInteractionEnabled = YES;
 }
 
-@end
+- (void)drawInMTKView:(MTKView *)view {
+    ImGuiIO& io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(view.bounds.size.width, view.bounds.size.height);
+    io.DeltaTime = 1.0f / 60.0f;
 
-// ==========================================
-// APPLICATION DIAGNOSTICS
-// ==========================================
+    id<MTLCommandBuffer> commandBuffer = [self.commandQueue commandBuffer];
+    MTLRenderPassDescriptor *renderPassDescriptor = view.currentRenderPassDescriptor;
 
-static BOOL g_DiagnosticsRegistered = NO;
+    if (renderPassDescriptor != nil) {
+        id<MTLRenderCommandEncoder> renderEncoder = [commandBuffer renderCommandEncoderWithDescriptor:renderPassDescriptor];
+        ImGui_ImplMetal_NewFrame(renderPassDescriptor);
+        ImGui::NewFrame();
 
-static void RegisterDiagnostics(void) {
-
-    if (g_DiagnosticsRegistered) {
-        return;
-    }
-
-    g_DiagnosticsRegistered = YES;
-
-    LOG333(@"RegisterDiagnostics started");
-
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:UIApplicationDidBecomeActiveNotification
-        object:nil
-        queue:[NSOperationQueue mainQueue]
-        usingBlock:^(NSNotification *notification) {
-
-            LOG333(@"Application became active");
-
-            CheckUnityFramework();
-            InstallAntiCheatHooks();
-        }
-    ];
-
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:UIApplicationWillResignActiveNotification
-        object:nil
-        queue:[NSOperationQueue mainQueue]
-        usingBlock:^(NSNotification *notification) {
-
-            LOG333(@"Application will resign active");
-        }
-    ];
-
-    LOG333(@"Application notifications registered");
-}
-
-// ==========================================
-// LOGOS HOOKS
-// ==========================================
-
-%hook UIWindow
-
-- (void)makeKeyAndVisible {
-
-    %orig;
-
-    LOG333(@"UIWindow makeKeyAndVisible");
-
-    UIWindow *window = self;
-
-    dispatch_after(
-        dispatch_time(
-            DISPATCH_TIME_NOW,
-            (int64_t)(2 * NSEC_PER_SEC)
-        ),
-        dispatch_get_main_queue(),
-        ^{
-
-            if (window &&
-                window.rootViewController &&
-                window.isKeyWindow) {
-
-                LOG333(@"Key window found");
-
-                [[LeonButton sharedInstance]
-                    createInWindow:window];
-
-                CheckUnityFramework();
-                InstallAntiCheatHooks();
+        if (isMenuOpen) {
+            ImGui::Begin("Silent Menu", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar);
+            ImGui::Checkbox("Skeleton ESP", &show_skeleton);
+            ImGui::Checkbox("Silent Aim", &show_silent);
+            if (show_silent) {
+                ImGui::SliderFloat("FOV", &fov_radius, 10.0f, 300.0f, "%.0f px");
+                ImGui::Checkbox("Show FOV", &show_fov);
             }
+            ImGui::End();
         }
-    );
-}
 
-%end
+        if (show_silent && show_fov) {
+            ImDrawList* bg = ImGui::GetBackgroundDrawList();
+            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
+            bg->AddCircle(c, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
+        }
 
-// ==========================================
-// CONSTRUCTOR
-// ==========================================
+        // TODO: Skeleton (цикл по игрокам + W2S)
+        if (show_skeleton) {
+            ImDrawList* bg = ImGui::GetBackgroundDrawList();
+            ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
+            bg->AddCircleFilled(c, 5.0f, IM_COL32(0, 255, 0, 255));
+        }
 
-%ctor {
-
-    @autoreleasepool {
-
-        LOG333(@"========== 333 LOADED ==========");
-
-        %init();
-
-        LOG333(@"Logos initialization completed");
-
-        RegisterDiagnostics();
-
-        CheckUnityFramework();
-
-        InstallAntiCheatHooks();
+        ImGui::Render();
+        ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(), commandBuffer, renderEncoder);
+        [renderEncoder endEncoding];
+        [commandBuffer presentDrawable:view.currentDrawable];
     }
+    [commandBuffer commit];
 }
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return;
+    UITouch *t = touches.anyObject;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
+    io.MouseDown[0] = true;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return;
+    UITouch *t = touches.anyObject;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = ImVec2([t locationInView:self.view].x, [t locationInView:self.view].y);
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if (!isMenuOpen) return;
+    ImGuiIO& io = ImGui::GetIO();
+    io.MouseDown[0] = false;
+}
+- (void)mtkView:(MTKView *)view drawableSizeWillChange:(CGSize)size { }
+@end
