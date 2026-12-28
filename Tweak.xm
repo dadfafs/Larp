@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
+#import <mach-o/loader.h>
 #import <string.h>
 #import <stdio.h>
 #import <stdarg.h>
@@ -119,7 +120,7 @@ static void install_hook(void) {
         g_EngineState.failed++;
         snprintf(g_EngineState.error, sizeof(g_EngineState.error),
                  "UnityFramework not found");
-        LOG333(@"UnityFramework not found; waiting for next activation");
+        LOG333(@"UnityFramework not found; waiting for image load");
         return;
     }
 
@@ -138,6 +139,21 @@ static void install_hook(void) {
     LOG333(@"Hook request at %p", (void *)addr);
 }
 
+// _dyld_register_func_for_add_image дёргается синхронно на том потоке,
+// что грузит образ, и держит внутренний dyld-лок — тяжёлую работу сюда
+// не кладём, просто откладываем на отдельную очередь.
+static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
+    if (g_HookAttempted) return;
+
+    Dl_info info;
+    if (dladdr(mh, &info) && info.dli_fname &&
+        strstr(info.dli_fname, "UnityFramework")) {
+        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+            install_hook();
+        });
+    }
+}
+
 // ---------- РЕГИСТРАЦИЯ СОБЫТИЙ ----------
 static void RegisterHooks(void) {
     static BOOL registered = NO;
@@ -146,6 +162,12 @@ static void RegisterHooks(void) {
 
     registered = YES;
 
+    // Основной путь: срабатывает для уже загруженных образов сразу при
+    // регистрации и для каждого следующего — ловит UnityFramework
+    // детерминированно, без зависимости от жизненного цикла приложения.
+    _dyld_register_func_for_add_image(on_image_added);
+
+    // Резервный путь на случай редких платформ/таймингов.
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil
