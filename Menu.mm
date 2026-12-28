@@ -1,4 +1,3 @@
-// Menu.mm
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -30,9 +29,8 @@ static float fov_radius = 50.0f;
 static bool isMenuOpen = true;
 static bool g_imguiInitialized = false;
 
-// ---------- ТАЧ-ВВОД ----------
-// MTKView сам по себе не кормит ImGui IO. Этот сабкласс — единственное,
-// что делает кнопки/слайдеры кликабельными.
+// MTKView сам по себе не кормит ImGui тач-событиями — без этого сабкласса
+// клики по чекбоксам/слайдерам ничего не делают.
 @interface ImGuiMetalView : MTKView
 @end
 
@@ -101,14 +99,6 @@ static bool g_imguiInitialized = false;
     self.view.backgroundColor = UIColor.clearColor;
 }
 
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    // Меню — переиспользуемый singleton: сбрасываем p_open на каждое
-    // новое открытие, иначе после закрытия крестиком следующий present
-    // тут же сам себя задиссмиссит в первом же кадре.
-    isMenuOpen = true;
-}
-
 - (void)viewDidLoad {
     [super viewDidLoad];
 
@@ -152,8 +142,8 @@ static bool g_imguiInitialized = false;
 
 - (void)mtkView:(MTKView *)view
 drawableSizeWillChange:(CGSize)size {
-    // DisplaySize — в поинтах, не в пикселях drawableSize, иначе окно
-    // будет в scale раз (2x/3x на retina) меньше относительно экрана.
+    // DisplaySize — в поинтах (view.bounds), не в пикселях drawableSize,
+    // иначе окно в scale раз (2x/3x retina) меньше экрана.
     ImGuiIO& io = ImGui::GetIO();
     io.DisplaySize = ImVec2((float)view.bounds.size.width,
                             (float)view.bounds.size.height);
@@ -300,11 +290,6 @@ drawableSizeWillChange:(CGSize)size {
         [renderEncoder endEncoding];
         [commandBuffer presentDrawable:drawable];
         [commandBuffer commit];
-
-        // Крестик ImGui поставил isMenuOpen = false — реально закрываем VC.
-        if (!isMenuOpen) {
-            [self dismissViewControllerAnimated:NO completion:nil];
-        }
     }
 }
 
