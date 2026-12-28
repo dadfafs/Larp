@@ -1,4 +1,3 @@
-
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
@@ -10,12 +9,26 @@
 #import <dispatch/dispatch.h>
 #import <substrate.h>
 
-#import "Menu.h"
 #import "leon.h"
+
+// setupMenu() определён в Menu.mm (обычная C++-линковка, без extern "C" —
+// не добавляй extern "C" здесь, иначе mismatch mangled-имён и снова
+// undefined symbol на линковке, уже тише и позже.
+extern void setupMenu(void);
 
 struct Vector3 {
     float x, y, z;
 };
+
+// Состояние хуков, которое читает Menu.mm как extern.
+struct EngineState {
+    NSInteger status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+} g_EngineState = {0, NO, NO, 0, 0, {0}};
 
 // ---------- ЛОГ ----------
 static void LOG333(NSString *fmt, ...) {
@@ -98,9 +111,14 @@ static bool g_HookAttempted = false;
 static void install_hook(void) {
     if (g_HookAttempted) return;
 
+    g_EngineState.attempted++;
+
     uintptr_t base = find_unity_base();
 
     if (!base) {
+        g_EngineState.failed++;
+        snprintf(g_EngineState.error, sizeof(g_EngineState.error),
+                 "UnityFramework not found");
         LOG333(@"UnityFramework not found; waiting for next activation");
         return;
     }
@@ -114,6 +132,8 @@ static void install_hook(void) {
     );
 
     g_HookAttempted = true;
+    g_EngineState.initialized = YES;
+    g_EngineState.setupCompleted = YES;
 
     LOG333(@"Hook request at %p", (void *)addr);
 }
@@ -141,7 +161,7 @@ static void RegisterHooks(void) {
 @interface LeonButton : NSObject
 
 @property (nonatomic, strong) UIButton *button;
-@property (nonatomic, weak) UIWindow *window;
+@property (nonatomic, unsafe_unretained) UIWindow *window;
 
 + (instancetype)sharedInstance;
 - (void)createInWindow:(UIWindow *)window;
