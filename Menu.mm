@@ -8,6 +8,12 @@
 #import <mach-o/dyld.h>
 #import <substrate.h>
 #import <string.h>
+#import <stdarg.h>
+
+// ---------- Vector3 ----------
+struct Vector3 {
+    float x, y, z;
+};
 
 // ---------- IL2CPP ----------
 extern "C" {
@@ -18,8 +24,10 @@ extern "C" {
     void *il2cpp_class_get_method_from_name(void *klass, const char *name, int argsCount);
     void *il2cpp_class_get_field_from_name(void *klass, const char *name);
     void *il2cpp_field_get_value(void *obj, void *field, void *value);
-    void *il2cpp_object_new(void *klass);
+    void *il2cpp_field_static_get_value(void *field, void *value);
     void *il2cpp_runtime_invoke(void *method, void *obj, void **params, void *exc);
+    void *il2cpp_object_new(void *klass);
+    const char *il2cpp_string_chars(void *str);
 }
 
 // ---------- ЛОГ ----------
@@ -30,29 +38,41 @@ static void LOG333(NSString *fmt, ...) {
     NSLog(@"[SILENT] %@", msg);
 }
 
-// ---------- ПОИСК КЛАССОВ ----------
-static void *g_Assembly = NULL;
+// ---------- КЛАССЫ ----------
 static void *g_Image = NULL;
+static void *g_PlayerManagerClass = NULL;
+static void *g_PlayerControllerClass = NULL;
+static void *g_BipedMapClass = NULL;
+static void *g_CameraClass = NULL;
 
 static void *GetImage(void) {
     if (g_Image) return g_Image;
     void *domain = il2cpp_domain_get();
-    g_Assembly = il2cpp_domain_assembly_open(domain, "Assembly-CSharp");
-    if (!g_Assembly) { LOG333(@"Assembly-CSharp not found"); return NULL; }
-    g_Image = il2cpp_assembly_get_image(g_Assembly);
+    void *asm_ = il2cpp_domain_assembly_open(domain, "Assembly-CSharp");
+    if (!asm_) { LOG333(@"Assembly-CSharp not found"); return NULL; }
+    g_Image = il2cpp_assembly_get_image(asm_);
     return g_Image;
+}
+
+static void InitClasses(void) {
+    void *img = GetImage();
+    if (!img) return;
+    g_PlayerManagerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerManager");
+    g_PlayerControllerClass = il2cpp_class_from_name(img, "Axlebolt.Standoff.Player", "PlayerController");
+    g_BipedMapClass = il2cpp_class_from_name(img, "", "BipedMap");
+    g_CameraClass = il2cpp_class_from_name(img, "UnityEngine", "Camera");
+    LOG333(@"Classes: PM=%p PC=%p BM=%p Cam=%p", g_PlayerManagerClass, g_PlayerControllerClass, g_BipedMapClass, g_CameraClass);
 }
 
 // ---------- ХУК ВЫСТРЕЛА ----------
 static void (*orig_GunShoot)(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f);
 
-// хук: подменяем направление (v2) на цель в FOV
 static void hook_GunShoot(void *self, void *list, Vector3 v1, Vector3 v2, Vector3 v3, Vector3 v4, float f) {
-    // TODO: найти цель в FOV, подменить v2/v3 на направление к цели
+    // TODO: подменить v1..v4 на вектор к цели в FOV
     if (orig_GunShoot) orig_GunShoot(self, list, v1, v2, v3, v4, f);
 }
 
-// ---------- УСТАНОВКА ХУКА ----------
+// ---------- БАЗА UnityFramework ----------
 static uintptr_t find_unity_base(void) {
     uint32_t count = _dyld_image_count();
     for (uint32_t i = 0; i < count; i++) {
@@ -67,8 +87,6 @@ static uintptr_t find_unity_base(void) {
 static void install_hook(void) {
     uintptr_t base = find_unity_base();
     if (!base) { LOG333(@"UnityFramework not found"); return; }
-
-    // GunController::DGDEAGFDEEBAHCF — 0x170BEA0
     MSHookFunction((void *)(base + 0x170BEA0), (void *)hook_GunShoot, (void **)&orig_GunShoot);
     LOG333(@"Hook installed at 0x%lx", (unsigned long)(base + 0x170BEA0));
 }
@@ -111,6 +129,7 @@ void setupMenu() {}
         io.Fonts->AddFontDefault();
         ImGui::StyleColorsDark();
         ImGui_ImplMetal_Init(_device);
+        InitClasses();
         install_hook();
     }
     return self;
@@ -154,14 +173,12 @@ void setupMenu() {}
             ImGui::End();
         }
 
-        // FOV circle
         if (show_silent && show_fov) {
             ImDrawList* bg = ImGui::GetBackgroundDrawList();
             ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
             bg->AddCircle(c, fov_radius, IM_COL32(153, 51, 255, 255), 64, 2.0f);
         }
 
-        // Skeleton (заглушка — TODO: цикл по игрокам + W2S)
         if (show_skeleton) {
             ImDrawList* bg = ImGui::GetBackgroundDrawList();
             ImVec2 c = ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2);
