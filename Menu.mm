@@ -1,11 +1,5 @@
 
-#import <UIKit/UIKit.h>
-#import <Metal/Metal.h>
-#import <MetalKit/MetalKit.h>
-
-#import "imgui.h"
 #import "imgui_impl_metal.h"
-
 #include <math.h>
 #include <string.h>
 
@@ -19,11 +13,13 @@ extern struct EngineState {
     char error[512];
 } g_EngineState;
 
-// Внутри @interface Menu () оставь свои свойства:
-// device
-// commandQueue
+@interface Menu () <MTKViewDelegate>
+@property (nonatomic, strong) id<MTLDevice> device;
+@property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
+@end
 
-// Внутри @implementation Menu оставь свои переменные:
+@implementation Menu
+
 static bool show_wh = false;
 static bool show_aim = false;
 static bool show_silent = false;
@@ -98,7 +94,7 @@ if (show_aim) {
 
         ImGui::Checkbox("Show FOV", &show_fov);
     }
-}
+} // Закрываем show_aim
 
 // Читаем состояние из g_EngineState
 BOOL initialized = g_EngineState.initialized;
@@ -106,12 +102,7 @@ BOOL setupCompleted = g_EngineState.setupCompleted;
 int failed = g_EngineState.failed;
 
 char errorBuf[512] = {0};
-
-strncpy(
-    errorBuf,
-    g_EngineState.error,
-    sizeof(errorBuf) - 1
-);
+strncpy(errorBuf, g_EngineState.error, sizeof(errorBuf) - 1);
 
 // Окно с ошибкой
 if (failed > 0) {
@@ -131,9 +122,7 @@ if (failed > 0) {
     );
 
     if (!setupCompleted) {
-        ImGui::TextDisabled(
-            "Hook setup still running..."
-        );
+        ImGui::TextDisabled("Hook setup still running...");
     }
 }
 
@@ -177,7 +166,6 @@ if (show_aim && show_fov) {
 if (show_wh) {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
 
-    // TODO: Здесь нужна логика чтения игроков и W2S.
     ImVec2 center = ImVec2(
         io.DisplaySize.x / 2,
         io.DisplaySize.y / 2
@@ -190,10 +178,9 @@ if (show_wh) {
     );
 }
 
-// SILENT AIM
+// SILENT AIM — исходная точка расширения
 if (show_silent) {
-    // TODO: Здесь оставлена исходная точка расширения.
-    // Игровая логика не реализована.
+    // Игровая логика здесь не реализована.
 }
 
 ImGui::Render();
