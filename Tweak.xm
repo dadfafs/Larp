@@ -1,8 +1,7 @@
-#import <dlfcn.h>
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
-#import <mach-o/loader.h>
+#import <dlfcn.h>
 #import <string.h>
 #import <stdio.h>
 #import <stdarg.h>
@@ -13,16 +12,12 @@
 
 #import "leon.h"
 
-// setupMenu() определён в Menu.mm (обычная C++-линковка, без extern "C" —
-// не добавляй extern "C" здесь, иначе mismatch mangled-имён и снова
-// undefined symbol на линковке, уже тише и позже.
 extern void setupMenu(void);
 
 struct Vector3 {
     float x, y, z;
 };
 
-// Состояние хуков, которое читает Menu.mm как extern.
 struct EngineState {
     NSInteger status;
     BOOL initialized;
@@ -140,9 +135,9 @@ static void install_hook(void) {
     LOG333(@"Hook request at %p", (void *)addr);
 }
 
-// _dyld_register_func_for_add_image дёргается синхронно на том потоке,
-// что грузит образ, и держит внутренний dyld-лок — тяжёлую работу сюда
-// не кладём, просто откладываем на отдельную очередь.
+// Вызывается dyld'ом для каждого образа, который уже загружен в момент
+// регистрации, и для каждого следующего — без привязки к жизненному
+// циклу приложения, в отличие от UIApplicationDidBecomeActiveNotification.
 static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
     if (g_HookAttempted) return;
 
@@ -163,12 +158,8 @@ static void RegisterHooks(void) {
 
     registered = YES;
 
-    // Основной путь: срабатывает для уже загруженных образов сразу при
-    // регистрации и для каждого следующего — ловит UnityFramework
-    // детерминированно, без зависимости от жизненного цикла приложения.
     _dyld_register_func_for_add_image(on_image_added);
 
-    // Резервный путь на случай редких платформ/таймингов.
     [[NSNotificationCenter defaultCenter]
         addObserverForName:UIApplicationDidBecomeActiveNotification
                     object:nil
