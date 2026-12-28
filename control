@@ -1,7 +1,7 @@
 Package: com.drop.333
 Name: 333 Mod Menu
 Version: 1.0.0
-Architecture: iphoneos-arm
+Architecture: iphoneos-arm64
 Description: 333 Mod Menu by Drop!
 Maintainer: Drop
 Author: Drop
