@@ -1,3 +1,4 @@
+
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
@@ -5,60 +6,124 @@
 #import <stdio.h>
 #import <stdarg.h>
 #import <stdint.h>
-#import <dlfcn.h>
+#import <stdbool.h>
+#import <dispatch/dispatch.h>
 #import <substrate.h>
+
 #import "Menu.h"
 #import "leon.h"
 
-struct Vector3 { float x, y, z; };
+struct Vector3 {
+    float x, y, z;
+};
 
+// ---------- ЛОГ ----------
 static void LOG333(NSString *fmt, ...) {
-    va_list args; va_start(args, fmt);
+    va_list args;
+    va_start(args, fmt);
+
     NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+
     va_end(args);
+
     if (!msg) return;
+
     NSLog(@"[333] %@", msg);
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+
+    NSString *docs =
+        NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory,
+            NSUserDomainMask,
+            YES
+        ).firstObject;
+
     if (!docs) return;
+
     NSString *path = [docs stringByAppendingPathComponent:@"3.txt"];
+
     FILE *f = fopen(path.fileSystemRepresentation, "a");
-    if (f) { fprintf(f, "%s\n", [msg UTF8String]); fflush(f); fclose(f); }
+
+    if (f) {
+        fprintf(f, "%s\n", msg.UTF8String ?: "");
+        fflush(f);
+        fclose(f);
+    }
 }
 
 // ---------- ХУК ВЫСТРЕЛА ----------
-static void *(*orig_GunShoot)(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) = NULL;
+static void *(*orig_GunShoot)(
+    void *self,
+    void *list,
+    struct Vector3 v1,
+    struct Vector3 v2,
+    struct Vector3 v3,
+    struct Vector3 v4,
+    float f
+) = NULL;
 
-static void *hook_GunShoot(void *self, void *list, struct Vector3 v1, struct Vector3 v2, struct Vector3 v3, struct Vector3 v4, float f) {
-    if (orig_GunShoot) return orig_GunShoot(self, list, v1, v2, v3, v4, f);
+static void *hook_GunShoot(
+    void *self,
+    void *list,
+    struct Vector3 v1,
+    struct Vector3 v2,
+    struct Vector3 v3,
+    struct Vector3 v4,
+    float f
+) {
+    if (orig_GunShoot) {
+        return orig_GunShoot(self, list, v1, v2, v3, v4, f);
+    }
+
     return NULL;
 }
 
+// ---------- UNITY BASE ----------
 static uintptr_t find_unity_base(void) {
     uint32_t count = _dyld_image_count();
+
     for (uint32_t i = 0; i < count; i++) {
         const char *name = _dyld_get_image_name(i);
+
         if (name && strstr(name, "UnityFramework")) {
             return (uintptr_t)_dyld_get_image_header(i);
         }
     }
+
     return 0;
 }
 
+// ---------- УСТАНОВКА ХУКА ----------
 static bool g_HookAttempted = false;
 
 static void install_hook(void) {
     if (g_HookAttempted) return;
+
     uintptr_t base = find_unity_base();
-    if (!base) { LOG333(@"UnityFramework not found"); return; }
-    g_HookAttempted = true;
+
+    if (!base) {
+        LOG333(@"UnityFramework not found; waiting for next activation");
+        return;
+    }
+
     uintptr_t addr = base + 0x170BEA0;
-    MSHookFunction((void *)addr, (void *)hook_GunShoot, (void **)&orig_GunShoot);
+
+    MSHookFunction(
+        (void *)addr,
+        (void *)hook_GunShoot,
+        (void **)&orig_GunShoot
+    );
+
+    g_HookAttempted = true;
+
     LOG333(@"Hook request at %p", (void *)addr);
 }
 
+// ---------- РЕГИСТРАЦИЯ СОБЫТИЙ ----------
 static void RegisterHooks(void) {
     static BOOL registered = NO;
+
     if (registered) return;
+
     registered = YES;
 
     [[NSNotificationCenter defaultCenter]
@@ -66,111 +131,175 @@ static void RegisterHooks(void) {
                     object:nil
                      queue:[NSOperationQueue mainQueue]
                 usingBlock:^(NSNotification *note) {
+
+        LOG333(@"Application became active");
         install_hook();
     }];
 }
 
 // ---------- КНОПКА ----------
 @interface LeonButton : NSObject
+
 @property (nonatomic, strong) UIButton *button;
 @property (nonatomic, weak) UIWindow *window;
+
 + (instancetype)sharedInstance;
 - (void)createInWindow:(UIWindow *)window;
+
 @end
 
 @implementation LeonButton
+
 + (instancetype)sharedInstance {
     static LeonButton *instance = nil;
     static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{ instance = [[LeonButton alloc] init]; });
+
+    dispatch_once(&onceToken, ^{
+        instance = [[LeonButton alloc] init];
+    });
+
     return instance;
 }
+
 - (void)createInWindow:(UIWindow *)window {
     if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [self createInWindow:window]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self createInWindow:window];
+        });
         return;
     }
+
     if (!window || !window.rootViewController) return;
+
     if (self.button && self.window == window) {
         [window bringSubviewToFront:self.button];
         return;
     }
+
     if (self.button) {
         [self.button removeFromSuperview];
         self.button = nil;
     }
+
     self.window = window;
+
     CGFloat size = 60.0;
     CGRect bounds = window.bounds;
     CGFloat safeTop = window.safeAreaInsets.top;
+
     self.button = [UIButton buttonWithType:UIButtonTypeCustom];
+
     self.button.frame = CGRectMake(
         CGRectGetWidth(bounds) - size - 20,
         CGRectGetHeight(bounds) / 2 + safeTop,
-        size, size);
+        size,
+        size
+    );
+
     self.button.autoresizingMask =
-        UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+        UIViewAutoresizingFlexibleLeftMargin |
+        UIViewAutoresizingFlexibleTopMargin;
+
     NSData *imageData = [[NSData alloc]
         initWithBase64EncodedString:LEON_BASE64
         options:NSDataBase64DecodingIgnoreUnknownCharacters];
+
     UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
+
     if (image) {
         [self.button setImage:image forState:UIControlStateNormal];
     } else {
         [self.button setTitle:@"L" forState:UIControlStateNormal];
         self.button.backgroundColor = UIColor.purpleColor;
     }
+
     [self.button addTarget:self
                     action:@selector(handleTap)
           forControlEvents:UIControlEventTouchUpInside];
+
     UIPanGestureRecognizer *pan =
-        [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                                action:@selector(handlePan:)];
+        [[UIPanGestureRecognizer alloc]
+            initWithTarget:self
+                    action:@selector(handlePan:)];
+
     [self.button addGestureRecognizer:pan];
+
     [window addSubview:self.button];
     [window bringSubviewToFront:self.button];
+
     LOG333(@"LeonButton created");
 }
+
 - (void)handleTap {
     LOG333(@"LeonButton tapped");
     setupMenu();
 }
+
 - (void)handlePan:(UIPanGestureRecognizer *)gesture {
     UIView *view = gesture.view;
     UIView *superview = view.superview;
+
     if (!superview) return;
+
     CGPoint translation = [gesture translationInView:superview];
     CGPoint center = view.center;
+
     center.x += translation.x;
     center.y += translation.y;
+
     CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
     CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
-    center.x = MAX(halfWidth, MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x));
-    center.y = MAX(halfHeight, MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y));
+
+    center.x = MAX(
+        halfWidth,
+        MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x)
+    );
+
+    center.y = MAX(
+        halfHeight,
+        MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y)
+    );
+
     view.center = center;
+
     [gesture setTranslation:CGPointZero inView:superview];
 }
+
 @end
 
+// ---------- WINDOW HOOK ----------
 %hook UIWindow
+
 - (void)makeKeyAndVisible {
     %orig;
+
     UIWindow *window = self;
+
     dispatch_after(
         dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-            if (window && window.rootViewController && window.isKeyWindow) {
+        dispatch_get_main_queue(),
+        ^{
+            if (window &&
+                window.rootViewController &&
+                window.isKeyWindow) {
+
                 [[LeonButton sharedInstance] createInWindow:window];
             }
-        });
+        }
+    );
 }
+
 %end
 
+// ---------- CONSTRUCTOR ----------
 %ctor {
     @autoreleasepool {
         LOG333(@"========== 333 LOADED ==========");
+
         %init();
+
         LOG333(@"Logos init done");
+
         RegisterHooks();
         install_hook();
     }
