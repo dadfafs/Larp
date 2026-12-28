@@ -1,3 +1,4 @@
+// Menu.mm
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -29,10 +30,46 @@ static float fov_radius = 50.0f;
 static bool isMenuOpen = true;
 static bool g_imguiInitialized = false;
 
+// ---------- ТАЧ-ВВОД ----------
+// MTKView сам по себе не кормит ImGui IO. Этот сабкласс — единственное,
+// что делает кнопки/слайдеры кликабельными.
+@interface ImGuiMetalView : MTKView
+@end
+
+@implementation ImGuiMetalView
+
+- (void)updateIOWithTouches:(NSSet<UITouch *> *)touches down:(BOOL)down {
+    UITouch *touch = touches.anyObject;
+    if (!touch) return;
+
+    CGPoint p = [touch locationInView:self];
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = ImVec2((float)p.x, (float)p.y);
+    io.MouseDown[0] = down;
+}
+
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self updateIOWithTouches:touches down:YES];
+}
+
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self updateIOWithTouches:touches down:YES];
+}
+
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self updateIOWithTouches:touches down:NO];
+}
+
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [self updateIOWithTouches:touches down:NO];
+}
+
+@end
+
 @interface Menu () <MTKViewDelegate>
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
-@property (nonatomic, strong) MTKView *metalView;
+@property (nonatomic, strong) ImGuiMetalView *metalView;
 @end
 
 @implementation Menu
@@ -64,6 +101,14 @@ static bool g_imguiInitialized = false;
     self.view.backgroundColor = UIColor.clearColor;
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Меню — переиспользуемый singleton: сбрасываем p_open на каждое
+    // новое открытие, иначе после закрытия крестиком следующий present
+    // тут же сам себя задиссмиссит в первом же кадре.
+    isMenuOpen = true;
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
 
@@ -77,8 +122,8 @@ static bool g_imguiInitialized = false;
     self.commandQueue = [self.device newCommandQueue];
     if (self.commandQueue == nil) return;
 
-    self.metalView = [[MTKView alloc] initWithFrame:self.view.bounds
-                                            device:self.device];
+    self.metalView = [[ImGuiMetalView alloc] initWithFrame:self.view.bounds
+                                                     device:self.device];
     self.metalView.autoresizingMask =
         UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.metalView.backgroundColor = UIColor.clearColor;
@@ -88,6 +133,7 @@ static bool g_imguiInitialized = false;
     self.metalView.paused = NO;
     self.metalView.enableSetNeedsDisplay = NO;
     self.metalView.preferredFramesPerSecond = 60;
+    self.metalView.multipleTouchEnabled = NO;
     [self.view addSubview:self.metalView];
 
     if (!g_imguiInitialized) {
@@ -106,8 +152,13 @@ static bool g_imguiInitialized = false;
 
 - (void)mtkView:(MTKView *)view
 drawableSizeWillChange:(CGSize)size {
+    // DisplaySize — в поинтах, не в пикселях drawableSize, иначе окно
+    // будет в scale раз (2x/3x на retina) меньше относительно экрана.
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)size.width, (float)size.height);
+    io.DisplaySize = ImVec2((float)view.bounds.size.width,
+                            (float)view.bounds.size.height);
+    io.DisplayFramebufferScale = ImVec2((float)view.contentScaleFactor,
+                                        (float)view.contentScaleFactor);
 }
 
 - (void)drawInMTKView:(MTKView *)view {
@@ -128,8 +179,10 @@ drawableSizeWillChange:(CGSize)size {
 
         ImGui_ImplMetal_NewFrame(pass);
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2((float)view.drawableSize.width,
-                                (float)view.drawableSize.height);
+        io.DisplaySize = ImVec2((float)view.bounds.size.width,
+                                (float)view.bounds.size.height);
+        io.DisplayFramebufferScale = ImVec2((float)view.contentScaleFactor,
+                                            (float)view.contentScaleFactor);
         ImGui::NewFrame();
 
         ImVec4 purple = ImVec4(0.65f, 0.30f, 1.0f, 1.0f);
@@ -247,6 +300,11 @@ drawableSizeWillChange:(CGSize)size {
         [renderEncoder endEncoding];
         [commandBuffer presentDrawable:drawable];
         [commandBuffer commit];
+
+        // Крестик ImGui поставил isMenuOpen = false — реально закрываем VC.
+        if (!isMenuOpen) {
+            [self dismissViewControllerAnimated:NO completion:nil];
+        }
     }
 }
 
