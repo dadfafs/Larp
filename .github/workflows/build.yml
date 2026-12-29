@@ -16,7 +16,6 @@ jobs:
           submodules: recursive
       - name: Install dependencies
         run: |
-          brew update
           brew install ldid dpkg
       - name: Install Theos
         run: |
