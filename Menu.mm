@@ -1,3 +1,6 @@
+// ============================================================
+// Menu.mm
+// ============================================================
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
@@ -138,9 +141,39 @@ static void ApplyMenuStyle() {
 // ============================================================
 
 static void DrawHeader() {
+    ImGuiIO& io = ImGui::GetIO();
+
     ImGui::TextColored(ColorPurple(), "NOVA");
     ImGui::SameLine();
     ImGui::TextDisabled("/ CONTROL");
+
+    // Пульсирующий индикатор состояния движка — реально отражает
+    // g_EngineState.initialized, а не декоративная точка.
+    ImGui::SameLine();
+
+    float avail = ImGui::GetWindowContentRegionMax().x;
+    ImGui::SetCursorPosX(avail - 14.0f);
+
+    const bool up = g_EngineState.initialized;
+    const float pulse = (sinf((float)ImGui::GetTime() * 4.0f) + 1.0f) * 0.5f;
+
+    ImVec4 dotColor = up
+        ? ImVec4(0.30f + 0.10f * pulse, 0.85f + 0.10f * pulse, 0.55f, 1.0f)
+        : ImVec4(0.55f, 0.20f + 0.05f * pulse, 0.20f, 1.0f);
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 cursor = ImGui::GetCursorScreenPos();
+    ImVec2 center = ImVec2(cursor.x + 5.0f, cursor.y + 7.0f);
+
+    dl->AddCircleFilled(
+        center,
+        up ? (3.0f + pulse * 1.2f) : 3.0f,
+        ImGui::ColorConvertFloat4ToU32(dotColor)
+    );
+
+    ImGui::Dummy(ImVec2(10.0f, 14.0f));
+
+    (void)io;
 
     ImGui::Spacing();
     ImGui::Separator();
@@ -184,6 +217,13 @@ static void DrawTabs() {
         "SYSTEM"
     };
 
+    static ImVec2 tabMin[3];
+    static ImVec2 tabMax[3];
+
+    // Плавно скользящая подсветка под активным табом.
+    static float indicatorX = -1.0f;
+    static float indicatorW = 0.0f;
+
     const float spacing = ImGui::GetStyle().ItemSpacing.x;
     const float width =
         (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f;
@@ -193,7 +233,6 @@ static void DrawTabs() {
             ImGui::SameLine();
         }
 
-        // Состояние фиксируется до обработки нажатия.
         const bool active = (selectedTab == i);
 
         if (active) {
@@ -218,6 +257,9 @@ static void DrawTabs() {
             ImVec2(width, 37.0f)
         );
 
+        tabMin[i] = ImGui::GetItemRectMin();
+        tabMax[i] = ImGui::GetItemRectMax();
+
         if (active) {
             ImGui::PopStyleColor(3);
         }
@@ -227,6 +269,28 @@ static void DrawTabs() {
         }
     }
 
+    const float targetX = tabMin[selectedTab].x;
+    const float targetW = tabMax[selectedTab].x - tabMin[selectedTab].x;
+
+    if (indicatorX < 0.0f) {
+        indicatorX = targetX;
+        indicatorW = targetW;
+    } else {
+        indicatorX += (targetX - indicatorX) * 0.35f;
+        indicatorW += (targetW - indicatorW) * 0.35f;
+    }
+
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    float barY = tabMax[0].y + 4.0f;
+
+    dl->AddRectFilled(
+        ImVec2(indicatorX, barY),
+        ImVec2(indicatorX + indicatorW, barY + 2.5f),
+        ImGui::ColorConvertFloat4ToU32(ColorPurple()),
+        1.5f
+    );
+
+    ImGui::Spacing();
     ImGui::Spacing();
 }
 
@@ -347,7 +411,7 @@ static void DrawSystemTab() {
     );
 
     if (g_EngineState.failed > 0 ||
-        (completed && !initialized)) {
+        (completed && !initialized && g_EngineState.error[0])) {
 
         ImGui::Spacing();
         ImGui::Separator();
@@ -538,6 +602,11 @@ static void DrawSystemTab() {
 
         sharedMenu.view.hidden = !isMenuOpen;
 
+        // Закрыто — останавливаем рендер-луп MTKView полностью,
+        // а не просто прячем картинку. Без этого Metal гонит
+        // кадры вхолостую 60 раз в секунду всё время жизни тюка.
+        sharedMenu.metalView.paused = !isMenuOpen;
+
         if (isMenuOpen) {
             [window bringSubviewToFront:sharedMenu.view];
         }
@@ -626,7 +695,10 @@ static void DrawSystemTab() {
         UIViewAutoresizingFlexibleHeight;
 
     self.metalView.delegate = self;
-    self.metalView.paused = NO;
+
+    // Начинаем на паузе — showMenu: сам включит рендер при
+    // первом реальном открытии, а не до него.
+    self.metalView.paused = YES;
     self.metalView.enableSetNeedsDisplay = NO;
     self.metalView.preferredFramesPerSecond = 60;
 
