@@ -1,330 +1,92 @@
-#import <mach-o/loader.h>
 #import <UIKit/UIKit.h>
-#import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
-#import <dlfcn.h>
-#import <string.h>
-#import <stdio.h>
-#import <stdarg.h>
-#import <stdint.h>
-#import <stdbool.h>
-#import <dispatch/dispatch.h>
-#import <substrate.h>
+#import <mach/mach.h>
+#import "Menu.h"
 
-#import "leon.h"
-
-extern void setupMenu(void);
-
-struct Vector3 {
-    float x, y, z;
-};
-
-struct EngineState {
-    NSInteger status;
-    BOOL initialized;
-    BOOL setupCompleted;
-    int attempted;
-    int failed;
-    char error[512];
-} g_EngineState = {0, NO, NO, 0, 0, {0}};
-
-// ---------- ЛОГ ----------
-static void LOG333(NSString *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-
-    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
-
-    va_end(args);
-
-    if (!msg) return;
-
-    NSLog(@"[333] %@", msg);
-
-    NSString *docs =
-        NSSearchPathForDirectoriesInDomains(
-            NSDocumentDirectory,
-            NSUserDomainMask,
-            YES
-        ).firstObject;
-
-    if (!docs) return;
-
-    NSString *path = [docs stringByAppendingPathComponent:@"3.txt"];
-
-    FILE *f = fopen(path.fileSystemRepresentation, "a");
-
-    if (f) {
-        fprintf(f, "%s\n", msg.UTF8String ?: "");
-        fflush(f);
-        fclose(f);
-    } else {
-        NSLog(@"[333] Cannot open log file: %@", path);
-    }
-}
-
-// ---------- UNITY BASE ----------
-static uintptr_t find_unity_base(void) {
-    uint32_t count = _dyld_image_count();
-
-    for (uint32_t i = 0; i < count; i++) {
+// --- БАЙПАС АНТИЧИТА ---
+void patch_anticheat() {
+    const char *fileName = "UnityFramework";
+    uintptr_t baseAddr = 0;
+    
+    // Ищем базу UnityFramework
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
         const char *name = _dyld_get_image_name(i);
-
-        if (name && strstr(name, "UnityFramework")) {
-            return (uintptr_t)_dyld_get_image_header(i);
+        if (name && strstr(name, fileName)) {
+            baseAddr = _dyld_get_image_vmaddr_slide(i);
+            break;
         }
     }
+    
+    if (baseAddr) {
+        mach_port_t port = mach_task_self();
+        
+        // 1. Патчим SRIosAc.Install (0x184B8E8) -> ставим RET (чтобы сканер не запускался)
+        uintptr_t installAddr = baseAddr + 0x184B8E8;
+        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+        unsigned int ret = 0xD65F03C0; // Инструкция RET для ARM64
+        vm_write(port, (mach_vm_address_t)installAddr, (vm_offset_t)&ret, 4);
+        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
 
-    return 0;
-}
-
-// ---------- СОСТОЯНИЕ ДИАГНОСТИКИ ----------
-static BOOL g_HookAttempted = NO;
-static BOOL g_HookInstalling = NO;
-
-static void install_hook(void) {
-    @synchronized([NSObject class]) {
-        if (g_HookAttempted || g_HookInstalling) {
-            return;
-        }
-
-        uintptr_t base = find_unity_base();
-
-        if (!base) {
-            LOG333(@"UnityFramework not loaded yet");
-            return;
-        }
-
-        g_HookInstalling = YES;
-
-        LOG333(@"UnityFramework found: %p", (void *)base);
-        LOG333(@"GunShoot hook not installed: target requires verification");
-
-        g_EngineState.attempted++;
-        g_EngineState.failed = 0;
-        g_EngineState.initialized = NO;
-        g_EngineState.setupCompleted = YES;
-
-        snprintf(
-            g_EngineState.error,
-            sizeof(g_EngineState.error),
-            "GunShoot target not verified"
-        );
-
-        g_HookInstalling = NO;
-        g_HookAttempted = YES;
+        // 2. Патчим SRIosAc.IsSystemDylib (0x184CD40) -> заставляем возвращать true (1)
+        uintptr_t sysAddr = baseAddr + 0x184CD40;
+        vm_protect(port, (mach_vm_address_t)sysAddr, 8, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
+        uint32_t code[2] = {0x52800020, 0xD65F03C0}; // mov w0, #1 ; ret
+        vm_write(port, (mach_vm_address_t)sysAddr, (vm_offset_t)code, 8);
+        vm_protect(port, (mach_vm_address_t)sysAddr, 8, false, VM_PROT_READ | VM_PROT_EXECUTE);
     }
 }
 
-// ---------- DYLD IMAGE CALLBACK ----------
-static void on_image_added(
-    const struct mach_header *mh,
-    intptr_t vmaddr_slide
-) {
-    if (g_HookAttempted) return;
-
-    Dl_info info = {0};
-
-    if (dladdr(mh, &info) &&
-        info.dli_fname &&
-        strstr(info.dli_fname, "UnityFramework")) {
-
-        LOG333(@"UnityFramework image added");
-
-        dispatch_async(dispatch_get_main_queue(), ^{
-            install_hook();
-        });
-    }
-}
-
-// ---------- РЕГИСТРАЦИЯ СОБЫТИЙ ----------
-static void RegisterHooks(void) {
-    static BOOL registered = NO;
-
-    if (registered) return;
-
-    registered = YES;
-
-    _dyld_register_func_for_add_image(on_image_added);
-
-    [[NSNotificationCenter defaultCenter]
-        addObserverForName:UIApplicationDidBecomeActiveNotification
-                    object:nil
-                     queue:[NSOperationQueue mainQueue]
-                usingBlock:^(NSNotification *note) {
-
-        LOG333(@"Application became active");
-        install_hook();
-    }];
-}
-
-// ---------- КНОПКА ----------
-@interface LeonButton : NSObject
-
-@property (nonatomic, strong) UIButton *button;
-@property (nonatomic, unsafe_unretained) UIWindow *window;
-
-+ (instancetype)sharedInstance;
-- (void)createInWindow:(UIWindow *)window;
-
-@end
-
-@implementation LeonButton
-
-+ (instancetype)sharedInstance {
-    static LeonButton *instance = nil;
-    static dispatch_once_t onceToken;
-
-    dispatch_once(&onceToken, ^{
-        instance = [[LeonButton alloc] init];
+%hook UnityAppController
+- (void)applicationDidBecomeActive:(UIApplication *)application {
+    %orig;
+    // Вызываем патч античита через 3 секунды после загрузки движка
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        patch_anticheat();
     });
-
-    return instance;
 }
+%end
 
-- (void)createInWindow:(UIWindow *)window {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self createInWindow:window];
-        });
-        return;
-    }
-
-    if (!window || !window.rootViewController) return;
-
-    if (self.button && self.window == window) {
-        [window bringSubviewToFront:self.button];
-        return;
-    }
-
-    if (self.button) {
-        [self.button removeFromSuperview];
-        self.button = nil;
-    }
-
-    self.window = window;
-
-    CGFloat size = 60.0;
-    CGRect bounds = window.bounds;
-    CGFloat safeTop = window.safeAreaInsets.top;
-
-    self.button = [UIButton buttonWithType:UIButtonTypeCustom];
-
-    self.button.frame = CGRectMake(
-        CGRectGetWidth(bounds) - size - 20,
-        CGRectGetHeight(bounds) / 2 + safeTop,
-        size,
-        size
-    );
-
-    self.button.autoresizingMask =
-        UIViewAutoresizingFlexibleLeftMargin |
-        UIViewAutoresizingFlexibleTopMargin;
-
-    NSData *imageData = [[NSData alloc]
-        initWithBase64EncodedString:LEON_BASE64
-        options:NSDataBase64DecodingIgnoreUnknownCharacters];
-
-    UIImage *image = imageData ? [UIImage imageWithData:imageData] : nil;
-
-    if (image) {
-        [self.button setImage:image forState:UIControlStateNormal];
-    } else {
-        [self.button setTitle:@"L" forState:UIControlStateNormal];
-        self.button.backgroundColor = UIColor.purpleColor;
-    }
-
-    [self.button addTarget:self
-                    action:@selector(handleTap)
-          forControlEvents:UIControlEventTouchUpInside];
-
-    UIPanGestureRecognizer *pan =
-        [[UIPanGestureRecognizer alloc]
-            initWithTarget:self
-                    action:@selector(handlePan:)];
-
-    [self.button addGestureRecognizer:pan];
-
-    [window addSubview:self.button];
-    [window bringSubviewToFront:self.button];
-
-    LOG333(@"LeonButton created");
-}
-
-- (void)handleTap {
-    LOG333(@"LeonButton tapped");
-    setupMenu();
-}
-
-- (void)handlePan:(UIPanGestureRecognizer *)gesture {
-    UIView *view = gesture.view;
-    UIView *superview = view.superview;
-
-    if (!superview) return;
-
-    CGPoint translation = [gesture translationInView:superview];
-    CGPoint center = view.center;
-
-    center.x += translation.x;
-    center.y += translation.y;
-
-    CGFloat halfWidth = CGRectGetWidth(view.bounds) / 2;
-    CGFloat halfHeight = CGRectGetHeight(view.bounds) / 2;
-
-    center.x = MAX(
-        halfWidth,
-        MIN(CGRectGetWidth(superview.bounds) - halfWidth, center.x)
-    );
-
-    center.y = MAX(
-        halfHeight,
-        MIN(CGRectGetHeight(superview.bounds) - halfHeight, center.y)
-    );
-
-    view.center = center;
-
-    [gesture setTranslation:CGPointZero inView:superview];
-}
-
-@end
-
-// ---------- WINDOW HOOK ----------
 %hook UIWindow
 
 - (void)makeKeyAndVisible {
     %orig;
-
-    UIWindow *window = self;
-
-    dispatch_after(
-        dispatch_time(
-            DISPATCH_TIME_NOW,
-            (int64_t)(2 * NSEC_PER_SEC)
-        ),
-        dispatch_get_main_queue(),
-        ^{
-            if (window &&
-                window.rootViewController &&
-                window.isKeyWindow) {
-
-                [[LeonButton sharedInstance] createInWindow:window];
+    
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.frame = CGRectMake(20, 100, 60, 60);
+            
+            UIImage *leonImage = [UIImage imageNamed:@"icon.png"];
+            if (!leonImage) {
+                leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
             }
-        }
-    );
+            
+            if (leonImage) {
+                [button setImage:leonImage forState:UIControlStateNormal];
+            } else {
+                [button setTitle:@"L" forState:UIControlStateNormal];
+                button.backgroundColor = [UIColor purpleColor];
+            }
+            
+            UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
+            [button addGestureRecognizer:pan];
+            
+            [button addTarget:[Menu class] action:@selector(showMenu:) forControlEvents:UIControlEventTouchUpInside];
+            
+            [self addSubview:button];
+            [self bringSubviewToFront:button];
+        });
+    });
 }
 
+%new
+- (void)drag:(UIPanGestureRecognizer *)pan {
+    UIView *view = pan.view;
+    CGPoint translation = [pan translationInView:view.superview];
+    view.center = CGPointMake(view.center.x + translation.x, view.center.y + translation.y);
+    [pan setTranslation:CGPointZero inView:view.superview];
+    [view.superview bringSubviewToFront:view];
+}
 %end
-
-// ---------- CONSTRUCTOR ----------
-%ctor {
-    @autoreleasepool {
-        LOG333(@"========== 333 LOADED ==========");
-
-        %init();
-
-        LOG333(@"Logos init done");
-
-        RegisterHooks();
-        install_hook();
-    }
-}
