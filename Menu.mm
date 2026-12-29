@@ -1,7 +1,9 @@
+
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #import <MetalKit/MetalKit.h>
+#import <QuartzCore/QuartzCore.h>
 
 #import "Menu.h"
 #import "imgui.h"
@@ -10,7 +12,6 @@
 #include <math.h>
 #include <string.h>
 
-// Внешнее состояние из Tweak.xm
 extern struct EngineState {
     NSInteger status;
     BOOL initialized;
@@ -20,76 +21,124 @@ extern struct EngineState {
     char error[512];
 } g_EngineState;
 
-// Состояние элементов меню
+// ---------- СОСТОЯНИЕ МЕНЮ ----------
+
 static bool show_wh = false;
 static bool show_aim = false;
 static bool show_silent = false;
 static bool show_fov = true;
+
 static float fov_radius = 50.0f;
+static float aim_radius = 100.0f;
+
 static bool isMenuOpen = true;
 static bool g_imguiInitialized = false;
 
-// MTKView сам по себе не кормит ImGui тач-событиями — без этого сабкласса
-// клики по чекбоксам/слайдерам ничего не делают.
+static ImGuiContext *g_imguiContext = nullptr;
+
+// ---------- MTK VIEW ----------
+
 @interface ImGuiMetalView : MTKView
 @end
 
 @implementation ImGuiMetalView
 
-- (void)updateIOWithTouches:(NSSet<UITouch *> *)touches down:(BOOL)down {
+- (void)updateIOWithTouches:(NSSet<UITouch *> *)touches
+                      down:(BOOL)down {
+    if (!g_imguiInitialized || !g_imguiContext) return;
+
     UITouch *touch = touches.anyObject;
     if (!touch) return;
 
     CGPoint p = [touch locationInView:self];
+
+    ImGui::SetCurrentContext(g_imguiContext);
+
     ImGuiIO& io = ImGui::GetIO();
-    io.MousePos = ImVec2((float)p.x, (float)p.y);
-    io.MouseDown[0] = down;
+
+    io.AddMousePosEvent((float)p.x, (float)p.y);
+    io.AddMouseButtonEvent(0, down);
 }
 
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+- (void)touchesBegan:(NSSet<UITouch *> *)touches
+           withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
     [self updateIOWithTouches:touches down:YES];
 }
 
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+- (void)touchesMoved:(NSSet<UITouch *> *)touches
+           withEvent:(UIEvent *)event {
+    [super touchesMoved:touches withEvent:event];
     [self updateIOWithTouches:touches down:YES];
 }
 
-- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+- (void)touchesEnded:(NSSet<UITouch *> *)touches
+           withEvent:(UIEvent *)event {
+    [super touchesEnded:touches withEvent:event];
     [self updateIOWithTouches:touches down:NO];
 }
 
-- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches
+               withEvent:(UIEvent *)event {
+    [super touchesCancelled:touches withEvent:event];
     [self updateIOWithTouches:touches down:NO];
 }
 
 @end
 
+// ---------- MENU ----------
+
 @interface Menu () <MTKViewDelegate>
+
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> commandQueue;
 @property (nonatomic, strong) ImGuiMetalView *metalView;
+
 @end
 
 @implementation Menu
 
 + (void)showMenu:(id)sender {
     dispatch_async(dispatch_get_main_queue(), ^{
+
         static Menu *menu = nil;
-        if (menu == nil) {
+
+        if (!menu) {
             menu = [[Menu alloc] init];
         }
 
-        UIViewController *root =
-            UIApplication.sharedApplication.keyWindow.rootViewController;
-        if (root == nil) return;
+        UIWindow *window = nil;
 
-        UIViewController *top = root;
-        while (top.presentedViewController != nil) {
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive)
+                continue;
+
+            if (![scene isKindOfClass:[UIWindowScene class]])
+                continue;
+
+            for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+                if (candidate.isKeyWindow) {
+                    window = candidate;
+                    break;
+                }
+            }
+
+            if (window) break;
+        }
+
+        if (!window) return;
+
+        UIViewController *top = window.rootViewController;
+
+        while (top.presentedViewController) {
             top = top.presentedViewController;
         }
 
         if (menu.presentingViewController == nil) {
-            [top presentViewController:menu animated:NO completion:nil];
+            isMenuOpen = true;
+            [top presentViewController:menu
+                              animated:NO
+                            completion:nil];
         }
     });
 }
@@ -103,197 +152,342 @@ static bool g_imguiInitialized = false;
     [super viewDidLoad];
 
     self.view.backgroundColor = UIColor.clearColor;
+
     self.modalPresentationStyle = UIModalPresentationOverFullScreen;
     self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
 
     self.device = MTLCreateSystemDefaultDevice();
-    if (self.device == nil) return;
+
+    if (!self.device) return;
 
     self.commandQueue = [self.device newCommandQueue];
-    if (self.commandQueue == nil) return;
 
-    self.metalView = [[ImGuiMetalView alloc] initWithFrame:self.view.bounds
-                                                     device:self.device];
+    if (!self.commandQueue) return;
+
+    self.metalView = [[ImGuiMetalView alloc]
+        initWithFrame:self.view.bounds
+               device:self.device];
+
     self.metalView.autoresizingMask =
-        UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        UIViewAutoresizingFlexibleWidth |
+        UIViewAutoresizingFlexibleHeight;
+
     self.metalView.backgroundColor = UIColor.clearColor;
-    self.metalView.clearColor = MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
+    self.metalView.clearColor = MTLClearColorMake(0, 0, 0, 0);
     self.metalView.opaque = NO;
     self.metalView.delegate = self;
     self.metalView.paused = NO;
     self.metalView.enableSetNeedsDisplay = NO;
     self.metalView.preferredFramesPerSecond = 60;
     self.metalView.multipleTouchEnabled = NO;
+
     [self.view addSubview:self.metalView];
 
     if (!g_imguiInitialized) {
         IMGUI_CHECKVERSION();
-        ImGui::CreateContext();
+
+        g_imguiContext = ImGui::CreateContext();
+
+        if (!g_imguiContext) return;
+
+        ImGui::SetCurrentContext(g_imguiContext);
+
         ImGui::StyleColorsDark();
+
+        ImGuiIO& io = ImGui::GetIO();
+
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+
         ImGui_ImplMetal_Init(self.device);
+
         g_imguiInitialized = true;
+    } else {
+        ImGui::SetCurrentContext(g_imguiContext);
     }
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+
     self.metalView.frame = self.view.bounds;
 }
 
 - (void)mtkView:(MTKView *)view
 drawableSizeWillChange:(CGSize)size {
-    // DisplaySize — в поинтах (view.bounds), не в пикселях drawableSize,
-    // иначе окно в scale раз (2x/3x retina) меньше экрана.
+
+    if (!g_imguiInitialized || !g_imguiContext) return;
+
+    ImGui::SetCurrentContext(g_imguiContext);
+
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2((float)view.bounds.size.width,
-                            (float)view.bounds.size.height);
-    io.DisplayFramebufferScale = ImVec2((float)view.contentScaleFactor,
-                                        (float)view.contentScaleFactor);
+
+    io.DisplaySize = ImVec2(
+        (float)view.bounds.size.width,
+        (float)view.bounds.size.height
+    );
+
+    io.DisplayFramebufferScale = ImVec2(
+        (float)view.contentScaleFactor,
+        (float)view.contentScaleFactor
+    );
 }
 
 - (void)drawInMTKView:(MTKView *)view {
     @autoreleasepool {
-        if (!g_imguiInitialized || self.commandQueue == nil) return;
 
-        MTLRenderPassDescriptor *pass = view.currentRenderPassDescriptor;
-        id<CAMetalDrawable> drawable = view.currentDrawable;
-        if (pass == nil || drawable == nil) return;
+        if (!g_imguiInitialized ||
+            !g_imguiContext ||
+            !self.commandQueue) {
+            return;
+        }
+
+        ImGui::SetCurrentContext(g_imguiContext);
+
+        MTLRenderPassDescriptor *pass =
+            view.currentRenderPassDescriptor;
+
+        id<CAMetalDrawable> drawable =
+            view.currentDrawable;
+
+        if (!pass || !drawable) return;
 
         id<MTLCommandBuffer> commandBuffer =
             [self.commandQueue commandBuffer];
-        if (commandBuffer == nil) return;
+
+        if (!commandBuffer) return;
 
         id<MTLRenderCommandEncoder> renderEncoder =
             [commandBuffer renderCommandEncoderWithDescriptor:pass];
-        if (renderEncoder == nil) return;
+
+        if (!renderEncoder) return;
 
         ImGui_ImplMetal_NewFrame(pass);
+
         ImGuiIO& io = ImGui::GetIO();
-        io.DisplaySize = ImVec2((float)view.bounds.size.width,
-                                (float)view.bounds.size.height);
-        io.DisplayFramebufferScale = ImVec2((float)view.contentScaleFactor,
-                                            (float)view.contentScaleFactor);
+
+        io.DisplaySize = ImVec2(
+            (float)view.bounds.size.width,
+            (float)view.bounds.size.height
+        );
+
+        io.DisplayFramebufferScale = ImVec2(
+            (float)view.contentScaleFactor,
+            (float)view.contentScaleFactor
+        );
+
         ImGui::NewFrame();
 
-        ImVec4 purple = ImVec4(0.65f, 0.30f, 1.0f, 1.0f);
+        ImVec4 purple = ImVec4(
+            0.65f, 0.30f, 1.0f, 1.0f
+        );
 
-        ImGui::SetNextWindowSize(ImVec2(300.0f, 390.0f),
-                                 ImGuiCond_FirstUseEver);
+        ImGui::SetNextWindowSize(
+            ImVec2(300.0f, 390.0f),
+            ImGuiCond_FirstUseEver
+        );
+
         ImGui::SetNextWindowPos(
-            ImVec2(io.DisplaySize.x * 0.5f - 150.0f,
-                   io.DisplaySize.y * 0.5f - 195.0f),
-            ImGuiCond_FirstUseEver);
+            ImVec2(
+                io.DisplaySize.x * 0.5f - 150.0f,
+                io.DisplaySize.y * 0.5f - 195.0f
+            ),
+            ImGuiCond_FirstUseEver
+        );
 
-        ImGui::Begin("Standoff 2 Private", &isMenuOpen,
-                     ImGuiWindowFlags_NoCollapse);
+        if (ImGui::Begin(
+            "Standoff 2 Private",
+            &isMenuOpen,
+            ImGuiWindowFlags_NoCollapse
+        )) {
 
-        ImDrawList* drawList = ImGui::GetWindowDrawList();
-        ImVec2 p = ImGui::GetWindowPos();
-        ImVec2 windowSize = ImGui::GetWindowSize();
-        float animTime = (float)ImGui::GetTime();
+            ImDrawList* drawList = ImGui::GetWindowDrawList();
 
-        for (int i = 0; i < 3; i++) {
-            float offset = animTime * 1.5f + (float)i;
+            ImVec2 p = ImGui::GetWindowPos();
+            ImVec2 windowSize = ImGui::GetWindowSize();
 
-            ImVec2 prevPoint(
-                p.x,
-                p.y + windowSize.y * 0.8f + sinf(offset) * 15.0f
+            float animTime = (float)ImGui::GetTime();
+
+            for (int i = 0; i < 3; i++) {
+                float offset = animTime * 1.5f + (float)i;
+
+                ImVec2 prevPoint(
+                    p.x,
+                    p.y + windowSize.y * 0.8f +
+                    sinf(offset) * 15.0f
+                );
+
+                for (float x = 0; x <= windowSize.x; x += 5.0f) {
+
+                    float y =
+                        p.y + windowSize.y * 0.8f +
+                        sinf(x * 0.03f + offset) * 15.0f +
+                        (float)(i * 10);
+
+                    ImVec2 currentPoint(p.x + x, y);
+
+                    drawList->AddLine(
+                        prevPoint,
+                        currentPoint,
+                        IM_COL32(150, 50, 255, 80),
+                        2.0f
+                    );
+
+                    prevPoint = currentPoint;
+                }
+            }
+
+            ImGui::Dummy(ImVec2(0, 5));
+            ImGui::Indent(10);
+
+            ImGui::TextColored(purple, "Standoff 2 Private");
+            ImGui::Separator();
+
+            ImGui::Checkbox("Wallhack", &show_wh);
+            ImGui::Checkbox("Aimbot", &show_aim);
+
+            if (show_aim) {
+
+                ImGui::Checkbox("Skeleton (Wallhack)", &show_wh);
+                ImGui::Checkbox("Silent Aim", &show_silent);
+
+                if (show_silent) {
+
+                    ImGui::SetNextItemWidth(110);
+
+                    ImGui::SliderFloat(
+                        "Radius",
+                        &aim_radius,
+                        10,
+                        100,
+                        "%.0f px"
+                    );
+
+                    ImGui::SetNextItemWidth(110);
+
+                    ImGui::SliderFloat(
+                        "FOV Radius",
+                        &fov_radius,
+                        10,
+                        200,
+                        "%.0f px"
+                    );
+
+                    ImGui::Checkbox("Show FOV", &show_fov);
+                }
+            }
+
+            // Диагностическое состояние
+            int failed = g_EngineState.failed;
+
+            char errorBuf[512] = {0};
+
+            strncpy(
+                errorBuf,
+                g_EngineState.error,
+                sizeof(errorBuf) - 1
             );
 
-            for (float x = 0.0f; x <= windowSize.x; x += 5.0f) {
-                float y = p.y + windowSize.y * 0.8f
-                    + sinf(x * 0.03f + offset) * 15.0f
-                    + (float)(i * 10);
+            if (failed > 0) {
 
-                ImVec2 currentPoint(p.x + x, y);
-                drawList->AddLine(prevPoint, currentPoint,
-                                  IM_COL32(150, 50, 255, 80), 2.0f);
-                prevPoint = currentPoint;
+                ImGui::Separator();
+
+                ImGui::TextColored(
+                    ImVec4(1, 0.3f, 0.3f, 1),
+                    "Hook errors: %d",
+                    failed
+                );
+
+                ImGui::TextWrapped(
+                    "%s",
+                    errorBuf[0]
+                        ? errorBuf
+                        : "Hook failed; details unavailable."
+                );
             }
+
+            ImGui::Unindent(10);
+
+            ImVec2 indicatorPos(
+                p.x + windowSize.x - 20,
+                p.y + 20
+            );
+
+            ImU32 indicatorColor =
+                g_EngineState.initialized
+                    ? IM_COL32(0, 255, 0, 255)
+                    : IM_COL32(255, 0, 0, 255);
+
+            drawList->AddCircleFilled(
+                indicatorPos,
+                6,
+                indicatorColor
+            );
         }
-
-        ImGui::Dummy(ImVec2(0.0f, 5.0f));
-        ImGui::Indent(10.0f);
-
-        ImGui::TextColored(purple, "Standoff 2 Private");
-        ImGui::Separator();
-        ImGui::Checkbox("Wallhack", &show_wh);
-        ImGui::Checkbox("Aimbot", &show_aim);
-
-        if (show_aim) {
-            ImGui::Checkbox("Skeleton (Wallhack)", &show_wh);
-            ImGui::Checkbox("Silent Aim", &show_silent);
-
-            if (show_silent) {
-                ImGui::SetNextItemWidth(110.0f);
-                ImGui::SliderFloat("Radius", &fov_radius,
-                                   10.0f, 100.0f, "%.0f px");
-                ImGui::SliderFloat("FOV Radius", &fov_radius,
-                                   10.0f, 200.0f, "%.0f px");
-                ImGui::Checkbox("Show FOV", &show_fov);
-            }
-        }
-
-        BOOL initialized = g_EngineState.initialized;
-        BOOL setupCompleted = g_EngineState.setupCompleted;
-        int failed = g_EngineState.failed;
-        char errorBuf[512] = {0};
-        strncpy(errorBuf, g_EngineState.error, sizeof(errorBuf) - 1);
-
-        if (failed > 0) {
-            ImGui::Separator();
-            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f),
-                               "Hook errors: %d", failed);
-            ImGui::TextWrapped("%s",
-                errorBuf[0] ? errorBuf :
-                "Hook failed; details unavailable.");
-            if (!setupCompleted) {
-                ImGui::TextDisabled("Hook setup still running...");
-            }
-        }
-
-        ImGui::Unindent(10.0f);
-
-        ImVec2 indicatorPos(p.x + windowSize.x - 20.0f, p.y + 20.0f);
-        ImU32 indicatorColor = initialized
-            ? IM_COL32(0, 255, 0, 255)
-            : IM_COL32(255, 0, 0, 255);
-        drawList->AddCircleFilled(indicatorPos, 6.0f, indicatorColor);
 
         ImGui::End();
 
         if (show_aim && show_fov) {
-            ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
-            ImVec2 center(io.DisplaySize.x * 0.5f,
-                          io.DisplaySize.y * 0.5f);
-            bgDrawList->AddCircle(center, fov_radius,
-                                  IM_COL32(153, 51, 255, 255),
-                                  64, 2.0f);
+
+            ImDrawList* bgDrawList =
+                ImGui::GetBackgroundDrawList();
+
+            ImVec2 center(
+                io.DisplaySize.x * 0.5f,
+                io.DisplaySize.y * 0.5f
+            );
+
+            bgDrawList->AddCircle(
+                center,
+                fov_radius,
+                IM_COL32(153, 51, 255, 255),
+                64,
+                2
+            );
         }
 
         if (show_wh) {
-            ImDrawList* bg = ImGui::GetBackgroundDrawList();
-            ImVec2 center(io.DisplaySize.x * 0.5f,
-                          io.DisplaySize.y * 0.5f);
-            bg->AddCircleFilled(center, 5.0f,
-                                IM_COL32(0, 255, 0, 255));
-        }
 
-        if (show_silent) {
-            // Игровая логика здесь не реализована.
+            ImDrawList* bg = ImGui::GetBackgroundDrawList();
+
+            ImVec2 center(
+                io.DisplaySize.x * 0.5f,
+                io.DisplaySize.y * 0.5f
+            );
+
+            bg->AddCircleFilled(
+                center,
+                5,
+                IM_COL32(0, 255, 0, 255)
+            );
         }
 
         ImGui::Render();
-        ImGui_ImplMetal_RenderDrawData(ImGui::GetDrawData(),
-                                       commandBuffer, renderEncoder);
+
+        ImGui_ImplMetal_RenderDrawData(
+            ImGui::GetDrawData(),
+            commandBuffer,
+            renderEncoder
+        );
 
         [renderEncoder endEncoding];
+
         [commandBuffer presentDrawable:drawable];
+
         [commandBuffer commit];
+
+        // Закрытие меню по крестику
+        if (!isMenuOpen && self.presentingViewController) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self dismissViewControllerAnimated:NO completion:nil];
+                isMenuOpen = true;
+            });
+        }
     }
 }
 
 @end
+
+// ---------- ОТКРЫТИЕ МЕНЮ ----------
 
 void setupMenu(void) {
     [Menu showMenu:nil];
