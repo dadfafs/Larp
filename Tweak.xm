@@ -1,3 +1,4 @@
+
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
@@ -57,34 +58,9 @@ static void LOG333(NSString *fmt, ...) {
         fprintf(f, "%s\n", msg.UTF8String ?: "");
         fflush(f);
         fclose(f);
+    } else {
+        NSLog(@"[333] Cannot open log file: %@", path);
     }
-}
-
-// ---------- ХУК ВЫСТРЕЛА ----------
-static void *(*orig_GunShoot)(
-    void *self,
-    void *list,
-    struct Vector3 v1,
-    struct Vector3 v2,
-    struct Vector3 v3,
-    struct Vector3 v4,
-    float f
-) = NULL;
-
-static void *hook_GunShoot(
-    void *self,
-    void *list,
-    struct Vector3 v1,
-    struct Vector3 v2,
-    struct Vector3 v3,
-    struct Vector3 v4,
-    float f
-) {
-    if (orig_GunShoot) {
-        return orig_GunShoot(self, list, v1, v2, v3, v4, f);
-    }
-
-    return NULL;
 }
 
 // ---------- UNITY BASE ----------
@@ -102,49 +78,60 @@ static uintptr_t find_unity_base(void) {
     return 0;
 }
 
-// ---------- УСТАНОВКА ХУКА ----------
-static bool g_HookAttempted = false;
+// ---------- СОСТОЯНИЕ ДИАГНОСТИКИ ----------
+static BOOL g_HookAttempted = NO;
+static BOOL g_HookInstalling = NO;
 
 static void install_hook(void) {
-    if (g_HookAttempted) return;
+    @synchronized([NSObject class]) {
+        if (g_HookAttempted || g_HookInstalling) {
+            return;
+        }
 
-    g_EngineState.attempted++;
+        uintptr_t base = find_unity_base();
 
-    uintptr_t base = find_unity_base();
+        if (!base) {
+            LOG333(@"UnityFramework not loaded yet");
+            return;
+        }
 
-    if (!base) {
-        g_EngineState.failed++;
-        snprintf(g_EngineState.error, sizeof(g_EngineState.error),
-                 "UnityFramework not found");
-        LOG333(@"UnityFramework not found; waiting for image load");
-        return;
+        g_HookInstalling = YES;
+
+        LOG333(@"UnityFramework found: %p", (void *)base);
+        LOG333(@"GunShoot hook not installed: target requires verification");
+
+        g_EngineState.attempted++;
+        g_EngineState.failed = 0;
+        g_EngineState.initialized = NO;
+        g_EngineState.setupCompleted = YES;
+
+        snprintf(
+            g_EngineState.error,
+            sizeof(g_EngineState.error),
+            "GunShoot target not verified"
+        );
+
+        g_HookInstalling = NO;
+        g_HookAttempted = YES;
     }
-
-    uintptr_t addr = base + 0x170BEA0;
-
-    MSHookFunction(
-        (void *)addr,
-        (void *)hook_GunShoot,
-        (void **)&orig_GunShoot
-    );
-
-    g_HookAttempted = true;
-    g_EngineState.initialized = YES;
-    g_EngineState.setupCompleted = YES;
-
-    LOG333(@"Hook request at %p", (void *)addr);
 }
 
-// Вызывается dyld'ом для каждого образа, который уже загружен в момент
-// регистрации, и для каждого следующего — без привязки к жизненному
-// циклу приложения, в отличие от UIApplicationDidBecomeActiveNotification.
-static void on_image_added(const struct mach_header *mh, intptr_t vmaddr_slide) {
+// ---------- DYLD IMAGE CALLBACK ----------
+static void on_image_added(
+    const struct mach_header *mh,
+    intptr_t vmaddr_slide
+) {
     if (g_HookAttempted) return;
 
-    Dl_info info;
-    if (dladdr(mh, &info) && info.dli_fname &&
+    Dl_info info = {0};
+
+    if (dladdr(mh, &info) &&
+        info.dli_fname &&
         strstr(info.dli_fname, "UnityFramework")) {
-        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+
+        LOG333(@"UnityFramework image added");
+
+        dispatch_async(dispatch_get_main_queue(), ^{
             install_hook();
         });
     }
@@ -310,7 +297,10 @@ static void RegisterHooks(void) {
     UIWindow *window = self;
 
     dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+        dispatch_time(
+            DISPATCH_TIME_NOW,
+            (int64_t)(2 * NSEC_PER_SEC)
+        ),
         dispatch_get_main_queue(),
         ^{
             if (window &&
