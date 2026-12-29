@@ -1,92 +1,226 @@
+
 #import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
 #import <mach-o/dyld.h>
-#import <mach/mach.h>
+#import <objc/runtime.h>
+#import <dispatch/dispatch.h>
+
+#import <stdio.h>
+#import <string.h>
+#import <stdarg.h>
+#import <stdint.h>
+
 #import "Menu.h"
 
-// --- БАЙПАС АНТИЧИТА ---
-void patch_anticheat() {
-    const char *fileName = "UnityFramework";
-    uintptr_t baseAddr = 0;
-    
-    // Ищем базу UnityFramework
-    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
-        const char *name = _dyld_get_image_name(i);
-        if (name && strstr(name, fileName)) {
-            baseAddr = _dyld_get_image_vmaddr_slide(i);
-            break;
+// ---------- ENGINE STATE ----------
+
+struct EngineState {
+    NSInteger status;
+    BOOL initialized;
+    BOOL setupCompleted;
+    int attempted;
+    int failed;
+    char error[512];
+};
+
+struct EngineState g_EngineState = {
+    0,
+    NO,
+    NO,
+    0,
+    0,
+    {0}
+};
+
+extern void setupMenu(void);
+
+// ---------- LOGGING ----------
+
+static void LOG333(NSString *format, ...) {
+    if (!format) return;
+
+    va_list args;
+    va_start(args, format);
+
+    NSString *message =
+        [[NSString alloc] initWithFormat:format arguments:args];
+
+    va_end(args);
+
+    if (!message) return;
+
+    NSString *documents =
+        NSSearchPathForDirectoriesInDomains(
+            NSDocumentDirectory,
+            NSUserDomainMask,
+            YES
+        ).firstObject;
+
+    if (!documents) {
+        NSLog(@"[333] %@", message);
+        return;
+    }
+
+    NSString *path =
+        [documents stringByAppendingPathComponent:@"3.txt"];
+
+    NSString *line = [NSString stringWithFormat:@"%@\n", message];
+
+    @synchronized ([NSObject class]) {
+        FILE *file = fopen(path.UTF8String, "a");
+
+        if (file) {
+            fputs(line.UTF8String, file);
+            fflush(file);
+            fclose(file);
         }
     }
-    
-    if (baseAddr) {
-        mach_port_t port = mach_task_self();
-        
-        // 1. Патчим SRIosAc.Install (0x184B8E8) -> ставим RET (чтобы сканер не запускался)
-        uintptr_t installAddr = baseAddr + 0x184B8E8;
-        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        unsigned int ret = 0xD65F03C0; // Инструкция RET для ARM64
-        vm_write(port, (mach_vm_address_t)installAddr, (vm_offset_t)&ret, 4);
-        vm_protect(port, (mach_vm_address_t)installAddr, 4, false, VM_PROT_READ | VM_PROT_EXECUTE);
 
-        // 2. Патчим SRIosAc.IsSystemDylib (0x184CD40) -> заставляем возвращать true (1)
-        uintptr_t sysAddr = baseAddr + 0x184CD40;
-        vm_protect(port, (mach_vm_address_t)sysAddr, 8, false, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY);
-        uint32_t code[2] = {0x52800020, 0xD65F03C0}; // mov w0, #1 ; ret
-        vm_write(port, (mach_vm_address_t)sysAddr, (vm_offset_t)code, 8);
-        vm_protect(port, (mach_vm_address_t)sysAddr, 8, false, VM_PROT_READ | VM_PROT_EXECUTE);
+    NSLog(@"[333] %@", message);
+}
+
+// ---------- UNITY DETECTION ----------
+
+static uintptr_t find_unity_base(void) {
+    const char *target = "UnityFramework";
+
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+
+        if (name && strstr(name, target)) {
+            return (uintptr_t)_dyld_get_image_header(i);
+        }
+    }
+
+    return 0;
+}
+
+static void check_unity(void) {
+    static int attempts = 0;
+
+    uintptr_t base = find_unity_base();
+
+    if (base) {
+        LOG333(
+            @"UnityFramework detected: 0x%llX",
+            (unsigned long long)base
+        );
+        return;
+    }
+
+    attempts++;
+
+    if (attempts < 15) {
+        dispatch_after(
+            dispatch_time(
+                DISPATCH_TIME_NOW,
+                (int64_t)(1.0 * NSEC_PER_SEC)
+            ),
+            dispatch_get_main_queue(),
+            ^{
+                check_unity();
+            }
+        );
+    } else {
+        LOG333(@"UnityFramework was not detected");
     }
 }
 
-%hook UnityAppController
-- (void)applicationDidBecomeActive:(UIApplication *)application {
-    %orig;
-    // Вызываем патч античита через 3 секунды после загрузки движка
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        patch_anticheat();
-    });
+// ---------- MENU GESTURE ----------
+
+static const char kMenuGestureKey = 0;
+
+static void install_menu_gesture(UIWindow *window) {
+    if (!window) return;
+
+    if (objc_getAssociatedObject(
+            window,
+            &kMenuGestureKey
+        )) {
+        return;
+    }
+
+    UITapGestureRecognizer *gesture =
+        [[UITapGestureRecognizer alloc]
+            initWithTarget:[Menu class]
+                    action:@selector(showMenu:)];
+
+    gesture.numberOfTouchesRequired = 3;
+    gesture.numberOfTapsRequired = 2;
+
+    gesture.cancelsTouchesInView = NO;
+    gesture.delaysTouchesBegan = NO;
+    gesture.delaysTouchesEnded = NO;
+
+    [window addGestureRecognizer:gesture];
+
+    objc_setAssociatedObject(
+        window,
+        &kMenuGestureKey,
+        gesture,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC
+    );
+
+    LOG333(@"Three-finger double-tap gesture installed");
 }
-%end
+
+// ---------- WINDOW HOOK ----------
 
 %hook UIWindow
 
 - (void)makeKeyAndVisible {
     %orig;
-    
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            
-            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
-            button.frame = CGRectMake(20, 100, 60, 60);
-            
-            UIImage *leonImage = [UIImage imageNamed:@"icon.png"];
-            if (!leonImage) {
-                leonImage = [UIImage imageWithContentsOfFile:@"/Library/Application Support/333/icon.png"];
-            }
-            
-            if (leonImage) {
-                [button setImage:leonImage forState:UIControlStateNormal];
-            } else {
-                [button setTitle:@"L" forState:UIControlStateNormal];
-                button.backgroundColor = [UIColor purpleColor];
-            }
-            
-            UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(drag:)];
-            [button addGestureRecognizer:pan];
-            
-            [button addTarget:[Menu class] action:@selector(showMenu:) forControlEvents:UIControlEventTouchUpInside];
-            
-            [self addSubview:button];
-            [self bringSubviewToFront:button];
-        });
-    });
+
+    install_menu_gesture(self);
 }
 
-%new
-- (void)drag:(UIPanGestureRecognizer *)pan {
-    UIView *view = pan.view;
-    CGPoint translation = [pan translationInView:view.superview];
-    view.center = CGPointMake(view.center.x + translation.x, view.center.y + translation.y);
-    [pan setTranslation:CGPointZero inView:view.superview];
-    [view.superview bringSubviewToFront:view];
-}
 %end
+
+// ---------- INITIALIZATION ----------
+
+%ctor {
+    @autoreleasepool {
+
+        LOG333(@"================================");
+        LOG333(@"333 tweak loaded");
+        LOG333(@"UI-only diagnostic mode");
+        LOG333(@"Anti-cheat patching disabled");
+        LOG333(@"LeonButton disabled");
+        LOG333(@"================================");
+
+        g_EngineState.status = 0;
+        g_EngineState.initialized = NO;
+        g_EngineState.setupCompleted = YES;
+        g_EngineState.attempted = 0;
+        g_EngineState.failed = 0;
+
+        snprintf(
+            g_EngineState.error,
+            sizeof(g_EngineState.error),
+            "%s",
+            "UI loaded; gameplay handlers are not installed"
+        );
+
+        dispatch_async(
+            dispatch_get_main_queue(),
+            ^{
+                check_unity();
+
+                for (UIScene *scene in
+                     UIApplication.sharedApplication.connectedScenes) {
+
+                    if (![scene isKindOfClass:[UIWindowScene class]]) {
+                        continue;
+                    }
+
+                    UIWindowScene *windowScene =
+                        (UIWindowScene *)scene;
+
+                    for (UIWindow *window in windowScene.windows) {
+                        install_menu_gesture(window);
+                    }
+                }
+            }
+        );
+    }
+}
