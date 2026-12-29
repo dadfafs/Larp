@@ -1,4 +1,3 @@
-
 #import "Menu.h"
 
 #import <UIKit/UIKit.h>
@@ -556,6 +555,16 @@ static void FeatureCard(
         view.bounds.size.height
     );
 
+    // БЕЗ ЭТОГО ImGui считает кадр размером DisplaySize В ПИКСЕЛЯХ,
+    // а реальный Metal-дроублл на retina в 2-3 раза больше (bounds × 
+    // contentScaleFactor) — отсюда и контент в углу экрана, и
+    // прозрачная "дыра" на весь остальной экран (там просто ничего
+    // не рисуется, виден clearColor = (0,0,0,0)).
+    io.DisplayFramebufferScale = ImVec2(
+        (float)view.contentScaleFactor,
+        (float)view.contentScaleFactor
+    );
+
     io.DeltaTime = 1.0f / 60.0f;
 
     ImGui::NewFrame();
@@ -994,12 +1003,25 @@ static void FeatureCard(
 
         ImGui::Spacing();
 
-        ColorSquare(
-            "Accent spectrum",
-            &menuAccent
-        );
+        {
+            ImVec4 before = menuAccent;
 
-        ApplyDesign(selectedDesign);
+            ColorSquare(
+                "Accent spectrum",
+                &menuAccent
+            );
+
+            // ApplyDesign раньше вызывался каждый кадр безусловно —
+            // пересчитываем стиль только когда акцент реально
+            // поменялся в пикере, а не 60 раз в секунду вхолостую.
+            if (before.x != menuAccent.x ||
+                before.y != menuAccent.y ||
+                before.z != menuAccent.z ||
+                before.w != menuAccent.w) {
+
+                ApplyDesign(selectedDesign);
+            }
+        }
 
         ImGui::Spacing();
         ImGui::Separator();
