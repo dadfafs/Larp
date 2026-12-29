@@ -18,9 +18,10 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Install dependencies
+       - name: Install dependencies
         run: |
-          brew install ldid dpkg
+          sudo apt-get update
+          sudo apt-get install -y ldid dpkg
 
       - name: Install Theos
         run: |
