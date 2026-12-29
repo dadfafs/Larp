@@ -33,6 +33,7 @@ static float aim_radius = 100.0f;
 
 static bool isMenuOpen = true;
 static bool g_imguiInitialized = false;
+static bool g_metalBackendInitialized = false;
 
 static ImGuiContext *g_imguiContext = nullptr;
 
@@ -50,13 +51,13 @@ static ImGuiContext *g_imguiContext = nullptr;
     UITouch *touch = touches.anyObject;
     if (!touch) return;
 
-    CGPoint p = [touch locationInView:self];
+    CGPoint point = [touch locationInView:self];
 
     ImGui::SetCurrentContext(g_imguiContext);
 
     ImGuiIO& io = ImGui::GetIO();
 
-    io.AddMousePosEvent((float)p.x, (float)p.y);
+    io.AddMousePosEvent((float)point.x, (float)point.y);
     io.AddMouseButtonEvent(0, down);
 }
 
@@ -128,18 +129,22 @@ static ImGuiContext *g_imguiContext = nullptr;
 
         if (!window) return;
 
+        if (menu.presentingViewController) {
+            isMenuOpen = true;
+            return;
+        }
+
         UIViewController *top = window.rootViewController;
 
         while (top.presentedViewController) {
             top = top.presentedViewController;
         }
 
-        if (menu.presentingViewController == nil) {
-            isMenuOpen = true;
-            [top presentViewController:menu
-                              animated:NO
-                            completion:nil];
-        }
+        isMenuOpen = true;
+
+        [top presentViewController:menu
+                          animated:NO
+                        completion:nil];
     });
 }
 
@@ -158,11 +163,17 @@ static ImGuiContext *g_imguiContext = nullptr;
 
     self.device = MTLCreateSystemDefaultDevice();
 
-    if (!self.device) return;
+    if (!self.device) {
+        NSLog(@"[Menu] Metal device unavailable");
+        return;
+    }
 
     self.commandQueue = [self.device newCommandQueue];
 
-    if (!self.commandQueue) return;
+    if (!self.commandQueue) {
+        NSLog(@"[Menu] Metal command queue unavailable");
+        return;
+    }
 
     self.metalView = [[ImGuiMetalView alloc]
         initWithFrame:self.view.bounds
@@ -183,26 +194,35 @@ static ImGuiContext *g_imguiContext = nullptr;
 
     [self.view addSubview:self.metalView];
 
-    if (!g_imguiInitialized) {
+    if (!g_imguiContext) {
         IMGUI_CHECKVERSION();
 
         g_imguiContext = ImGui::CreateContext();
 
-        if (!g_imguiContext) return;
+        if (!g_imguiContext) {
+            NSLog(@"[Menu] ImGui context creation failed");
+            return;
+        }
+    }
 
-        ImGui::SetCurrentContext(g_imguiContext);
+    ImGui::SetCurrentContext(g_imguiContext);
 
+    if (!g_imguiInitialized) {
         ImGui::StyleColorsDark();
 
         ImGuiIO& io = ImGui::GetIO();
-
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
 
-        ImGui_ImplMetal_Init(self.device);
-
         g_imguiInitialized = true;
-    } else {
-        ImGui::SetCurrentContext(g_imguiContext);
+    }
+
+    if (!g_metalBackendInitialized) {
+        g_metalBackendInitialized = ImGui_ImplMetal_Init(self.device);
+
+        if (!g_metalBackendInitialized) {
+            NSLog(@"[Menu] ImGui Metal initialization failed");
+            return;
+        }
     }
 }
 
@@ -236,6 +256,7 @@ drawableSizeWillChange:(CGSize)size {
     @autoreleasepool {
 
         if (!g_imguiInitialized ||
+            !g_metalBackendInitialized ||
             !g_imguiContext ||
             !self.commandQueue) {
             return;
@@ -255,11 +276,6 @@ drawableSizeWillChange:(CGSize)size {
             [self.commandQueue commandBuffer];
 
         if (!commandBuffer) return;
-
-        id<MTLRenderCommandEncoder> renderEncoder =
-            [commandBuffer renderCommandEncoderWithDescriptor:pass];
-
-        if (!renderEncoder) return;
 
         ImGui_ImplMetal_NewFrame(pass);
 
@@ -376,8 +392,13 @@ drawableSizeWillChange:(CGSize)size {
                 }
             }
 
-            // Диагностическое состояние
+            // ---------- ДИАГНОСТИКА ----------
+
             int failed = g_EngineState.failed;
+            int attempted = g_EngineState.attempted;
+
+            BOOL initialized = g_EngineState.initialized;
+            BOOL completed = g_EngineState.setupCompleted;
 
             char errorBuf[512] = {0};
 
@@ -387,13 +408,18 @@ drawableSizeWillChange:(CGSize)size {
                 sizeof(errorBuf) - 1
             );
 
-            if (failed > 0) {
+            if (completed && !initialized) {
 
                 ImGui::Separator();
 
                 ImGui::TextColored(
                     ImVec4(1, 0.3f, 0.3f, 1),
-                    "Hook errors: %d",
+                    "Engine not initialized"
+                );
+
+                ImGui::Text(
+                    "Attempts: %d | Failed: %d",
+                    attempted,
                     failed
                 );
 
@@ -401,7 +427,33 @@ drawableSizeWillChange:(CGSize)size {
                     "%s",
                     errorBuf[0]
                         ? errorBuf
-                        : "Hook failed; details unavailable."
+                        : "Initialization incomplete"
+                );
+
+            } else if (failed > 0) {
+
+                ImGui::Separator();
+
+                ImGui::TextColored(
+                    ImVec4(1, 0.3f, 0.3f, 1),
+                    "Handler errors: %d",
+                    failed
+                );
+
+                ImGui::TextWrapped(
+                    "%s",
+                    errorBuf[0]
+                        ? errorBuf
+                        : "Handler failed; details unavailable."
+                );
+
+            } else if (initialized) {
+
+                ImGui::Separator();
+
+                ImGui::TextColored(
+                    ImVec4(0.3f, 1.0f, 0.3f, 1),
+                    "Engine initialized"
                 );
             }
 
@@ -413,7 +465,7 @@ drawableSizeWillChange:(CGSize)size {
             );
 
             ImU32 indicatorColor =
-                g_EngineState.initialized
+                initialized
                     ? IM_COL32(0, 255, 0, 255)
                     : IM_COL32(255, 0, 0, 255);
 
@@ -463,6 +515,11 @@ drawableSizeWillChange:(CGSize)size {
 
         ImGui::Render();
 
+        id<MTLRenderCommandEncoder> renderEncoder =
+            [commandBuffer renderCommandEncoderWithDescriptor:pass];
+
+        if (!renderEncoder) return;
+
         ImGui_ImplMetal_RenderDrawData(
             ImGui::GetDrawData(),
             commandBuffer,
@@ -475,11 +532,13 @@ drawableSizeWillChange:(CGSize)size {
 
         [commandBuffer commit];
 
-        // Закрытие меню по крестику
+        // ---------- ЗАКРЫТИЕ МЕНЮ ----------
+
         if (!isMenuOpen && self.presentingViewController) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                [self dismissViewControllerAnimated:NO completion:nil];
-                isMenuOpen = true;
+                [self dismissViewControllerAnimated:NO completion:^{
+                    isMenuOpen = true;
+                }];
             });
         }
     }
