@@ -1,4 +1,3 @@
-
 #import "Menu.h"
 
 #import <UIKit/UIKit.h>
@@ -16,7 +15,7 @@
 #include <atomic>
 
 // =====================================================
-// NOVA STATE
+// NOVA / PEARL STATE
 // =====================================================
 
 static bool show_wh = false;
@@ -31,22 +30,21 @@ static float fov_radius = 25.0f;
 static ImVec4 wallhackColor = ImVec4(0.20f, 0.85f, 1.00f, 1.00f);
 static ImVec4 skeletonColor = ImVec4(0.70f, 0.35f, 1.00f, 1.00f);
 static ImVec4 fovColor = ImVec4(0.35f, 0.75f, 1.00f, 1.00f);
-static ImVec4 menuAccent = ImVec4(0.62f, 0.34f, 1.00f, 1.00f);
 
 static bool isMenuOpen = false;
 static int selectedTab = 0;
 
+// 0 = Purple, 1 = Red, 2 = Blue
 enum {
-    kDesignNova = 0,
-    kDesignCarbon = 1,
-    kDesignNebula = 2,
-    kDesignNeonMetal = 3
+    kThemePurple = 0,
+    kThemeRed = 1,
+    kThemeBlue = 2
 };
 
-static int selectedDesign = kDesignNova;
-static bool designPickerOpen = false;
+static int selectedTheme = kThemePurple;
 
-// Diagnostics UI state
+static ImVec4 menuAccent = ImVec4(0.62f, 0.34f, 1.00f, 1.00f);
+
 static bool diagnosticsExecuted = false;
 static bool diagnosticsExpanded = true;
 
@@ -56,9 +54,9 @@ static ImGuiContext *g_ctx = nullptr;
 static bool g_imgui = false;
 static bool g_metal = false;
 
-// Touch state
 static CGPoint g_previousTouchPoint = CGPointZero;
 static bool g_touchTracking = false;
+
 static std::atomic<float> g_pendingWheel(0.0f);
 
 // =====================================================
@@ -89,24 +87,21 @@ static ImU32 ColorU32(ImVec4 c, float alpha = 1.0f) {
     );
 }
 
-static ImVec4 DesignAccent(int design) {
-    switch (design) {
-        case kDesignCarbon:
-            return ImVec4(0.20f, 0.78f, 1.00f, 1.00f);
+static ImVec4 ThemeAccent(int theme) {
+    switch (theme) {
+        case kThemeRed:
+            return ImVec4(1.00f, 0.22f, 0.36f, 1.00f);
 
-        case kDesignNebula:
-            return ImVec4(0.65f, 0.35f, 1.00f, 1.00f);
-
-        case kDesignNeonMetal:
-            return ImVec4(0.10f, 0.95f, 0.85f, 1.00f);
+        case kThemeBlue:
+            return ImVec4(0.12f, 0.72f, 1.00f, 1.00f);
 
         default:
-            return ImVec4(0.62f, 0.34f, 1.00f, 1.00f);
+            return ImVec4(0.66f, 0.34f, 1.00f, 1.00f);
     }
 }
 
 // =====================================================
-// ACCENT APPLICATION
+// THEME
 // =====================================================
 
 static void ApplyAccent(ImVec4 accent) {
@@ -115,7 +110,7 @@ static void ApplyAccent(ImVec4 accent) {
     ImGuiStyle& s = ImGui::GetStyle();
 
     s.Colors[ImGuiCol_Border] =
-        ImVec4(accent.x, accent.y, accent.z, 0.48f);
+        ImVec4(accent.x, accent.y, accent.z, 0.42f);
 
     s.Colors[ImGuiCol_CheckMark] = accent;
 
@@ -123,13 +118,23 @@ static void ApplyAccent(ImVec4 accent) {
         Darken(accent, 0.85f);
 
     s.Colors[ImGuiCol_SliderGrabActive] =
-        Lighten(accent, 0.18f);
+        Lighten(accent, 0.22f);
 
     s.Colors[ImGuiCol_Button] =
-        Darken(accent, 0.32f);
+        ImVec4(
+            accent.x * 0.25f,
+            accent.y * 0.25f,
+            accent.z * 0.25f,
+            0.95f
+        );
 
     s.Colors[ImGuiCol_ButtonHovered] =
-        Darken(accent, 0.18f);
+        ImVec4(
+            accent.x * 0.42f,
+            accent.y * 0.42f,
+            accent.z * 0.42f,
+            1.0f
+        );
 
     s.Colors[ImGuiCol_ButtonActive] = accent;
 
@@ -137,141 +142,230 @@ static void ApplyAccent(ImVec4 accent) {
         Darken(accent, 0.30f);
 
     s.Colors[ImGuiCol_HeaderHovered] =
-        Darken(accent, 0.15f);
+        Darken(accent, 0.48f);
 
     s.Colors[ImGuiCol_HeaderActive] = accent;
 
     s.Colors[ImGuiCol_Separator] =
-        ImVec4(accent.x, accent.y, accent.z, 0.35f);
+        ImVec4(accent.x, accent.y, accent.z, 0.28f);
 
-    s.Colors[ImGuiCol_ResizeGrip] =
-        ImVec4(accent.x, accent.y, accent.z, 0.25f);
+    s.Colors[ImGuiCol_FrameBg] =
+        ImVec4(0.055f, 0.065f, 0.105f, 1.0f);
 
-    s.Colors[ImGuiCol_ResizeGripHovered] =
-        ImVec4(accent.x, accent.y, accent.z, 0.65f);
+    s.Colors[ImGuiCol_FrameBgHovered] =
+        ImVec4(0.085f, 0.095f, 0.15f, 1.0f);
 
-    s.Colors[ImGuiCol_ResizeGripActive] = accent;
+    s.Colors[ImGuiCol_FrameBgActive] =
+        ImVec4(0.11f, 0.12f, 0.19f, 1.0f);
 }
 
-// =====================================================
-// DESIGN SYSTEM
-// =====================================================
-
-static void ApplyDesign(int design) {
-    if (design < kDesignNova || design > kDesignNeonMetal) {
-        design = kDesignNova;
+static void ApplyTheme(int theme) {
+    if (theme < kThemePurple || theme > kThemeBlue) {
+        theme = kThemePurple;
     }
 
-    selectedDesign = design;
+    selectedTheme = theme;
 
     ImGuiStyle& s = ImGui::GetStyle();
 
-    s.AntiAliasedLines = true;
-    s.AntiAliasedFill = true;
-
-    s.ScrollbarSize = 5.0f;
-    s.GrabMinSize = 13.0f;
-    s.IndentSpacing = 15.0f;
+    s.WindowRounding = 19.0f;
+    s.ChildRounding = 13.0f;
+    s.FrameRounding = 8.0f;
+    s.PopupRounding = 12.0f;
+    s.GrabRounding = 8.0f;
+    s.ScrollbarRounding = 8.0f;
 
     s.WindowBorderSize = 1.0f;
     s.ChildBorderSize = 1.0f;
     s.FrameBorderSize = 0.0f;
 
+    s.WindowPadding = ImVec2(15.0f, 14.0f);
+    s.FramePadding = ImVec2(10.0f, 8.0f);
+    s.ItemSpacing = ImVec2(9.0f, 9.0f);
+    s.ItemInnerSpacing = ImVec2(7.0f, 6.0f);
+
+    s.ScrollbarSize = 4.0f;
+    s.GrabMinSize = 14.0f;
+
+    s.AntiAliasedLines = true;
+    s.AntiAliasedFill = true;
+
     s.Colors[ImGuiCol_Text] =
-        ImVec4(0.93f, 0.95f, 1.0f, 1.0f);
+        ImVec4(0.94f, 0.95f, 1.00f, 1.00f);
 
     s.Colors[ImGuiCol_TextDisabled] =
-        ImVec4(0.43f, 0.48f, 0.59f, 1.0f);
+        ImVec4(0.48f, 0.51f, 0.62f, 1.00f);
 
-    s.Colors[ImGuiCol_FrameBg] =
-        ImVec4(0.075f, 0.085f, 0.12f, 1.0f);
+    s.Colors[ImGuiCol_WindowBg] =
+        ImVec4(0.018f, 0.020f, 0.040f, 0.985f);
 
-    s.Colors[ImGuiCol_FrameBgHovered] =
-        ImVec4(0.12f, 0.14f, 0.20f, 1.0f);
+    s.Colors[ImGuiCol_ChildBg] =
+        ImVec4(0.035f, 0.038f, 0.070f, 0.94f);
 
-    s.Colors[ImGuiCol_FrameBgActive] =
-        ImVec4(0.16f, 0.18f, 0.26f, 1.0f);
+    s.Colors[ImGuiCol_PopupBg] =
+        ImVec4(0.035f, 0.038f, 0.070f, 0.99f);
 
-    if (design == kDesignNova) {
-        s.WindowRounding = 17.0f;
-        s.ChildRounding = 11.0f;
-        s.FrameRounding = 7.0f;
-        s.PopupRounding = 10.0f;
-        s.GrabRounding = 7.0f;
+    s.Colors[ImGuiCol_Border] =
+        ImVec4(0.35f, 0.30f, 0.50f, 0.35f);
 
-        s.WindowPadding = ImVec2(14, 13);
-        s.FramePadding = ImVec2(9, 7);
-        s.ItemSpacing = ImVec2(8, 8);
-        s.ItemInnerSpacing = ImVec2(7, 5);
-
-        s.Colors[ImGuiCol_WindowBg] =
-            ImVec4(0.018f, 0.024f, 0.043f, 0.99f);
-
-        s.Colors[ImGuiCol_ChildBg] =
-            ImVec4(0.035f, 0.045f, 0.070f, 0.98f);
-    }
-    else if (design == kDesignCarbon) {
-        s.WindowRounding = 7.0f;
-        s.ChildRounding = 5.0f;
-        s.FrameRounding = 4.0f;
-        s.PopupRounding = 5.0f;
-        s.GrabRounding = 4.0f;
-
-        s.WindowPadding = ImVec2(13, 12);
-        s.FramePadding = ImVec2(8, 6);
-        s.ItemSpacing = ImVec2(7, 7);
-        s.ItemInnerSpacing = ImVec2(6, 4);
-
-        s.Colors[ImGuiCol_WindowBg] =
-            ImVec4(0.018f, 0.023f, 0.030f, 0.99f);
-
-        s.Colors[ImGuiCol_ChildBg] =
-            ImVec4(0.035f, 0.045f, 0.055f, 0.99f);
-    }
-    else if (design == kDesignNebula) {
-        s.WindowRounding = 21.0f;
-        s.ChildRounding = 14.0f;
-        s.FrameRounding = 9.0f;
-        s.PopupRounding = 12.0f;
-        s.GrabRounding = 8.0f;
-
-        s.WindowPadding = ImVec2(14, 13);
-        s.FramePadding = ImVec2(9, 7);
-        s.ItemSpacing = ImVec2(8, 8);
-        s.ItemInnerSpacing = ImVec2(7, 5);
-
-        s.Colors[ImGuiCol_WindowBg] =
-            ImVec4(0.035f, 0.018f, 0.075f, 0.99f);
-
-        s.Colors[ImGuiCol_ChildBg] =
-            ImVec4(0.065f, 0.035f, 0.115f, 0.98f);
-    }
-    else {
-        s.WindowRounding = 12.0f;
-        s.ChildRounding = 7.0f;
-        s.FrameRounding = 5.0f;
-        s.PopupRounding = 7.0f;
-        s.GrabRounding = 5.0f;
-
-        s.WindowPadding = ImVec2(13, 12);
-        s.FramePadding = ImVec2(8, 6);
-        s.ItemSpacing = ImVec2(7, 7);
-        s.ItemInnerSpacing = ImVec2(6, 4);
-
-        s.Colors[ImGuiCol_WindowBg] =
-            ImVec4(0.018f, 0.035f, 0.045f, 0.99f);
-
-        s.Colors[ImGuiCol_ChildBg] =
-            ImVec4(0.035f, 0.060f, 0.070f, 0.99f);
-    }
-
-    // Every theme uses the same accent pipeline.
-    // The selected color controls the entire interface.
-    ApplyAccent(DesignAccent(design));
+    ApplyAccent(ThemeAccent(theme));
 }
 
 // =====================================================
-// COLOR SQUARE + SPECTRUM
+// PEARL GRAPHICS
+// =====================================================
+
+static void DrawPearlPanel(
+    ImDrawList *draw,
+    ImVec2 a,
+    ImVec2 b,
+    float rounding,
+    ImVec4 accent,
+    float opacity = 1.0f
+) {
+    if (!draw) return;
+
+    // Outer soft glow
+    draw->AddRectFilled(
+        ImVec2(a.x - 2.0f, a.y - 2.0f),
+        ImVec2(b.x + 2.0f, b.y + 2.0f),
+        ColorU32(accent, 0.045f * opacity),
+        rounding + 3.0f
+    );
+
+    // Deep glossy base
+    draw->AddRectFilledMultiColor(
+        a,
+        b,
+        IM_COL32(20, 19, 43, 248),
+        IM_COL32(12, 18, 42, 248),
+        IM_COL32(8, 10, 25, 252),
+        IM_COL32(23, 14, 38, 248)
+    );
+
+    // Upper pearlescent reflection
+    draw->AddRectFilledMultiColor(
+        ImVec2(a.x + 1.0f, a.y + 1.0f),
+        ImVec2(b.x - 1.0f, a.y + (b.y - a.y) * 0.48f),
+        ColorU32(Lighten(accent, 0.16f), 0.16f * opacity),
+        ColorU32(ImVec4(0.20f, 0.65f, 0.95f, 1.0f), 0.07f * opacity),
+        ColorU32(accent, 0.035f * opacity),
+        ColorU32(accent, 0.12f * opacity)
+    );
+
+    // Lower dark reflection
+    draw->AddRectFilledMultiColor(
+        ImVec2(a.x + 1.0f, a.y + (b.y - a.y) * 0.48f),
+        ImVec2(b.x - 1.0f, b.y - 1.0f),
+        IM_COL32(10, 12, 29, 30),
+        IM_COL32(8, 10, 24, 30),
+        ColorU32(accent, 0.075f * opacity),
+        ColorU32(accent, 0.025f * opacity)
+    );
+
+    // Thin glossy highlight
+    draw->AddLine(
+        ImVec2(a.x + rounding, a.y + 1.5f),
+        ImVec2(b.x - rounding, a.y + 1.5f),
+        IM_COL32(255, 255, 255, 32),
+        1.0f
+    );
+
+    // Pearl edge
+    draw->AddRect(
+        a,
+        b,
+        ColorU32(accent, 0.38f * opacity),
+        rounding,
+        0,
+        1.0f
+    );
+
+    // Inner highlight
+    draw->AddRect(
+        ImVec2(a.x + 1.0f, a.y + 1.0f),
+        ImVec2(b.x - 1.0f, b.y - 1.0f),
+        IM_COL32(255, 255, 255, 13),
+        rounding - 1.0f,
+        0,
+        1.0f
+    );
+}
+
+static void DrawPearlHeader(
+    ImDrawList *draw,
+    ImVec2 pos,
+    float width,
+    float height,
+    float time
+) {
+    if (!draw || width <= 0.0f) return;
+
+    ImVec2 a(pos.x, pos.y);
+    ImVec2 b(pos.x + width, pos.y + height);
+
+    DrawPearlPanel(
+        draw,
+        a,
+        b,
+        12.0f,
+        menuAccent,
+        1.0f
+    );
+
+    // Slow moving glossy reflection
+    float sweep =
+        0.5f + 0.5f * sinf(time * 0.55f);
+
+    float sx = pos.x + width * sweep;
+
+    draw->AddLine(
+        ImVec2(sx - 30.0f, pos.y + 5.0f),
+        ImVec2(sx + 18.0f, pos.y + height - 5.0f),
+        ColorU32(Lighten(menuAccent, 0.30f), 0.28f),
+        2.0f
+    );
+
+    draw->AddLine(
+        ImVec2(sx - 38.0f, pos.y + 7.0f),
+        ImVec2(sx + 10.0f, pos.y + height - 7.0f),
+        IM_COL32(255, 255, 255, 24),
+        1.0f
+    );
+
+    // Small pearl highlight on the right
+    ImVec2 center(
+        pos.x + width - 22.0f,
+        pos.y + height * 0.5f
+    );
+
+    float pulse =
+        0.65f + 0.35f * sinf(time * 1.8f);
+
+    draw->AddCircleFilled(
+        center,
+        5.0f,
+        ColorU32(menuAccent, 0.20f * pulse),
+        32
+    );
+
+    draw->AddCircle(
+        center,
+        5.0f,
+        ColorU32(Lighten(menuAccent, 0.35f), 0.85f),
+        32,
+        1.2f
+    );
+
+    draw->AddCircleFilled(
+        ImVec2(center.x - 1.0f, center.y - 1.0f),
+        1.5f,
+        IM_COL32(255, 255, 255, 220)
+    );
+}
+
+// =====================================================
+// COLOR PICKER
 // =====================================================
 
 static bool ColorSquare(const char *id, ImVec4 *color) {
@@ -286,7 +380,7 @@ static bool ColorSquare(const char *id, ImVec4 *color) {
         *color,
         ImGuiColorEditFlags_NoTooltip |
         ImGuiColorEditFlags_NoDragDrop,
-        ImVec2(29.0f, 27.0f)
+        ImVec2(31.0f, 29.0f)
     )) {
         ImGui::OpenPopup("COLOR_PICKER");
     }
@@ -316,545 +410,6 @@ static bool ColorSquare(const char *id, ImVec4 *color) {
 }
 
 // =====================================================
-// GRAPHICS: NOVA
-// =====================================================
-
-static void DrawWave(
-    ImDrawList *draw,
-    ImVec2 origin,
-    float width,
-    float height,
-    float time,
-    ImVec4 color
-) {
-    if (!draw || width <= 0.0f) return;
-
-    const int segments = 70;
-
-    for (int wave = 0; wave < 3; wave++) {
-        ImVec2 previous;
-
-        float phase = time * (0.75f + wave * 0.22f);
-        float amplitude = height * (0.15f + wave * 0.04f);
-        float baseline = origin.y + height * (0.38f + wave * 0.22f);
-
-        ImVec4 waveColor = color;
-        waveColor.w = 0.30f - wave * 0.06f;
-
-        for (int i = 0; i <= segments; i++) {
-            float x = width * ((float)i / segments);
-
-            float y =
-                sinf((x / width) * 8.0f + phase + wave) * amplitude +
-                sinf((x / width) * 4.0f - phase * 0.7f) *
-                amplitude * 0.35f;
-
-            ImVec2 current(origin.x + x, baseline + y);
-
-            if (i > 0) {
-                draw->AddLine(
-                    previous,
-                    current,
-                    ColorU32(waveColor),
-                    1.3f
-                );
-            }
-
-            previous = current;
-        }
-    }
-}
-
-static void DrawNetwork(
-    ImDrawList *draw,
-    ImVec2 origin,
-    float width,
-    float height,
-    float time,
-    ImVec4 color
-) {
-    if (!draw || width <= 0 || height <= 0) return;
-
-    const int count = 13;
-    ImVec2 points[count];
-
-    for (int i = 0; i < count; i++) {
-        float seed = (float)i * 1.73f;
-
-        float x = origin.x +
-            fmodf(
-                i * 59.0f + sinf(time * 0.45f + seed) * 20.0f,
-                fmaxf(width, 1.0f)
-            );
-
-        float y = origin.y +
-            fmodf(
-                i * 27.0f + cosf(time * 0.60f + seed) * 17.0f,
-                fmaxf(height, 1.0f)
-            );
-
-        points[i] = ImVec2(x, y);
-    }
-
-    const float maxDistance = 68.0f;
-
-    for (int i = 0; i < count; i++) {
-        for (int j = i + 1; j < count; j++) {
-            float dx = points[i].x - points[j].x;
-            float dy = points[i].y - points[j].y;
-            float distance = sqrtf(dx * dx + dy * dy);
-
-            if (distance < maxDistance) {
-                ImVec4 lineColor = color;
-                lineColor.w =
-                    (1.0f - distance / maxDistance) * 0.30f;
-
-                draw->AddLine(
-                    points[i],
-                    points[j],
-                    ColorU32(lineColor),
-                    1.0f
-                );
-            }
-        }
-    }
-
-    for (int i = 0; i < count; i++) {
-        float pulse = 0.5f + 0.5f * sinf(time * 2.0f + i);
-
-        draw->AddCircleFilled(
-            points[i],
-            1.5f + pulse,
-            ColorU32(Lighten(color, pulse * 0.20f), 0.8f)
-        );
-    }
-}
-
-static void DrawNovaHeader(
-    ImDrawList *draw,
-    ImVec2 pos,
-    float width,
-    float height,
-    float time
-) {
-    DrawNetwork(
-        draw,
-        ImVec2(pos.x + width * 0.48f, pos.y + 2.0f),
-        width * 0.48f,
-        height,
-        time,
-        menuAccent
-    );
-
-    DrawWave(
-        draw,
-        ImVec2(pos.x + width * 0.04f, pos.y),
-        width * 0.52f,
-        height,
-        time,
-        menuAccent
-    );
-
-    ImVec2 center(
-        pos.x + width - 25.0f,
-        pos.y + height * 0.5f
-    );
-
-    float pulse = 0.5f + 0.5f * sinf(time * 2.2f);
-
-    for (int i = 0; i < 3; i++) {
-        draw->AddCircle(
-            center,
-            9.0f + i * 6.0f + pulse * 2.0f,
-            ColorU32(menuAccent, 0.20f - i * 0.04f),
-            40,
-            1.1f
-        );
-    }
-
-    draw->AddCircleFilled(
-        center,
-        3.5f + pulse,
-        ColorU32(Lighten(menuAccent, 0.2f))
-    );
-}
-
-// =====================================================
-// GRAPHICS: CARBON
-// =====================================================
-
-static void DrawCarbonHeader(
-    ImDrawList *draw,
-    ImVec2 pos,
-    float width,
-    float height,
-    float time
-) {
-    if (!draw || width <= 0.0f) return;
-
-    ImVec4 accent = menuAccent;
-
-    for (int i = 0; i < 9; i++) {
-        float x = pos.x + width * i / 8.0f;
-
-        draw->AddLine(
-            ImVec2(x, pos.y),
-            ImVec2(x, pos.y + height),
-            ColorU32(accent, 0.10f),
-            1.0f
-        );
-    }
-
-    for (int i = 0; i < 4; i++) {
-        float y = pos.y + height * i / 3.0f;
-
-        draw->AddLine(
-            ImVec2(pos.x, y),
-            ImVec2(pos.x + width, y),
-            ColorU32(accent, 0.10f),
-            1.0f
-        );
-    }
-
-    float sweep = 0.5f + 0.5f * sinf(time * 0.8f);
-    float sx = pos.x + width * sweep;
-
-    draw->AddRectFilled(
-        ImVec2(sx - 18.0f, pos.y),
-        ImVec2(sx + 18.0f, pos.y + height),
-        ColorU32(accent, 0.07f)
-    );
-
-    draw->AddLine(
-        ImVec2(sx, pos.y),
-        ImVec2(sx, pos.y + height),
-        ColorU32(accent, 0.75f),
-        1.6f
-    );
-
-    for (int i = 0; i < 5; i++) {
-        float pulse = 0.4f + 0.6f *
-            sinf(time * 2.0f + i * 0.7f);
-
-        draw->AddCircleFilled(
-            ImVec2(
-                pos.x + 12.0f + i * 9.0f,
-                pos.y + height - 8.0f
-            ),
-            1.8f,
-            ColorU32(accent, pulse)
-        );
-    }
-
-    ImVec2 center(
-        pos.x + width - 27.0f,
-        pos.y + height * 0.5f
-    );
-
-    draw->AddCircle(
-        center,
-        13.0f,
-        ColorU32(accent, 0.35f),
-        32,
-        1.0f
-    );
-
-    draw->AddCircle(
-        center,
-        7.0f,
-        ColorU32(accent, 0.8f),
-        32,
-        1.5f
-    );
-
-    draw->AddCircleFilled(
-        center,
-        2.5f,
-        ColorU32(accent)
-    );
-}
-
-// =====================================================
-// GRAPHICS: NEBULA
-// =====================================================
-
-static void DrawNebulaHeader(
-    ImDrawList *draw,
-    ImVec2 pos,
-    float width,
-    float height,
-    float time
-) {
-    if (!draw || width <= 0.0f) return;
-
-    ImVec4 accent = menuAccent;
-    ImVec4 secondary = Lighten(menuAccent, 0.20f);
-
-    for (int i = 0; i < 5; i++) {
-        float seed = i * 1.7f;
-
-        float x = pos.x + width *
-            (0.15f + 0.18f * i +
-             0.04f * sinf(time * 0.35f + seed));
-
-        float y = pos.y + height *
-            (0.5f + 0.25f * sinf(time * 0.4f + seed));
-
-        ImVec4 cloud = i % 2 == 0 ? accent : secondary;
-
-        for (int ring = 5; ring >= 1; ring--) {
-            draw->AddCircleFilled(
-                ImVec2(x, y),
-                5.0f + ring * 8.0f,
-                ColorU32(cloud, 0.025f + ring * 0.003f),
-                40
-            );
-        }
-    }
-
-    for (int i = 0; i < 38; i++) {
-        float seed = i * 7.13f;
-
-        float x = pos.x + fmodf(seed * 31.0f, width);
-        float y = pos.y + fmodf(seed * 17.0f, height);
-
-        float twinkle =
-            0.3f + 0.7f *
-            (0.5f + 0.5f * sinf(time * 2.0f + seed));
-
-        draw->AddCircleFilled(
-            ImVec2(x, y),
-            0.7f + twinkle,
-            ColorU32(
-                Lighten(accent, 0.30f),
-                twinkle
-            )
-        );
-    }
-
-    ImVec2 center(
-        pos.x + width - 28.0f,
-        pos.y + height * 0.5f
-    );
-
-    draw->AddCircle(
-        center,
-        15.0f,
-        ColorU32(accent, 0.5f),
-        48,
-        1.0f
-    );
-
-    draw->AddCircle(
-        center,
-        9.0f,
-        ColorU32(secondary, 0.8f),
-        48,
-        1.2f
-    );
-
-    float angle = time * 1.5f;
-
-    draw->AddCircleFilled(
-        ImVec2(
-            center.x + cosf(angle) * 15.0f,
-            center.y + sinf(angle) * 15.0f
-        ),
-        2.2f,
-        ColorU32(ImVec4(1, 1, 1, 1))
-    );
-
-    draw->AddCircleFilled(
-        center,
-        3.0f,
-        ColorU32(accent)
-    );
-}
-
-// =====================================================
-// GRAPHICS: NEON METAL
-// =====================================================
-
-static void DrawNeonMetalHeader(
-    ImDrawList *draw,
-    ImVec2 pos,
-    float width,
-    float height,
-    float time
-) {
-    if (!draw || width <= 0.0f || height <= 0.0f) return;
-
-    ImVec4 accent = menuAccent;
-    ImVec4 secondary = Lighten(menuAccent, 0.18f);
-
-    draw->AddRectFilled(
-        pos,
-        ImVec2(pos.x + width, pos.y + height),
-        IM_COL32(10, 23, 29, 110),
-        5.0f
-    );
-
-    for (int i = 0; i < 5; i++) {
-        float y = pos.y + height * i / 4.0f;
-
-        draw->AddLine(
-            ImVec2(pos.x, y),
-            ImVec2(pos.x + width, y),
-            ColorU32(accent, 0.12f),
-            1.0f
-        );
-    }
-
-    for (int i = 0; i < 7; i++) {
-        float x = pos.x + 18.0f + i * 29.0f;
-
-        draw->AddLine(
-            ImVec2(x, pos.y + 3.0f),
-            ImVec2(x + 12.0f, pos.y + height - 3.0f),
-            ColorU32(accent, 0.10f),
-            1.0f
-        );
-    }
-
-    float sweep = 0.5f + 0.5f * sinf(time * 0.85f);
-    float sx = pos.x + width * sweep;
-
-    draw->AddRectFilled(
-        ImVec2(sx - 20.0f, pos.y),
-        ImVec2(sx + 20.0f, pos.y + height),
-        ColorU32(accent, 0.055f)
-    );
-
-    draw->AddRectFilled(
-        ImVec2(sx - 5.0f, pos.y),
-        ImVec2(sx + 5.0f, pos.y + height),
-        ColorU32(accent, 0.08f)
-    );
-
-    draw->AddLine(
-        ImVec2(sx, pos.y),
-        ImVec2(sx, pos.y + height),
-        ColorU32(accent, 0.9f),
-        1.4f
-    );
-
-    float pulse = 0.55f + 0.45f * sinf(time * 2.5f);
-
-    draw->AddCircleFilled(
-        ImVec2(pos.x + 12.0f, pos.y + height * 0.5f),
-        3.0f,
-        ColorU32(accent, pulse)
-    );
-
-    draw->AddCircle(
-        ImVec2(pos.x + 12.0f, pos.y + height * 0.5f),
-        7.0f,
-        ColorU32(accent, 0.22f),
-        24,
-        1.0f
-    );
-
-    ImVec2 center(
-        pos.x + width - 27.0f,
-        pos.y + height * 0.5f
-    );
-
-    draw->AddCircle(
-        center,
-        15.0f,
-        ColorU32(accent, 0.32f),
-        48,
-        1.1f
-    );
-
-    draw->AddCircle(
-        center,
-        10.0f,
-        ColorU32(secondary, 0.65f),
-        48,
-        1.4f
-    );
-
-    draw->AddCircle(
-        center,
-        5.0f,
-        ColorU32(accent, 0.9f),
-        32,
-        1.5f
-    );
-
-    float angle = time * 1.8f;
-
-    draw->AddCircleFilled(
-        ImVec2(
-            center.x + cosf(angle) * 15.0f,
-            center.y + sinf(angle) * 15.0f
-        ),
-        2.0f,
-        ColorU32(ImVec4(1, 1, 1, 1))
-    );
-
-    for (int i = 0; i < 4; i++) {
-        float barPulse =
-            0.3f + 0.7f *
-            (0.5f + 0.5f * sinf(time * 2.0f + i));
-
-        draw->AddRectFilled(
-            ImVec2(
-                pos.x + 22.0f + i * 9.0f,
-                pos.y + height - 5.0f
-            ),
-            ImVec2(
-                pos.x + 27.0f + i * 9.0f,
-                pos.y + height - 3.0f
-            ),
-            ColorU32(accent, barPulse)
-        );
-    }
-
-    draw->AddRect(
-        pos,
-        ImVec2(pos.x + width, pos.y + height),
-        ColorU32(accent, 0.28f),
-        5.0f,
-        0,
-        1.0f
-    );
-}
-
-// =====================================================
-// HEADER GRAPHICS
-// =====================================================
-
-static void DrawHeaderGraphics(
-    ImDrawList *draw,
-    ImVec2 pos,
-    float width,
-    float height,
-    float time
-) {
-    if (!draw || width <= 0.0f) return;
-
-    switch (selectedDesign) {
-        case kDesignCarbon:
-            DrawCarbonHeader(draw, pos, width, height, time);
-            break;
-
-        case kDesignNebula:
-            DrawNebulaHeader(draw, pos, width, height, time);
-            break;
-
-        case kDesignNeonMetal:
-            DrawNeonMetalHeader(draw, pos, width, height, time);
-            break;
-
-        default:
-            DrawNovaHeader(draw, pos, width, height, time);
-            break;
-    }
-}
-
-// =====================================================
 // UI HELPERS
 // =====================================================
 
@@ -865,25 +420,55 @@ static void TabButton(
 ) {
     bool active = selectedTab == index;
 
+    ImGui::PushStyleVar(
+        ImGuiStyleVar_FrameRounding,
+        9.0f
+    );
+
     if (active) {
-        ImGui::PushStyleColor(ImGuiCol_Button, menuAccent);
         ImGui::PushStyleColor(
-            ImGuiCol_Text,
-            ImVec4(1, 1, 1, 1)
+            ImGuiCol_Button,
+            Darken(menuAccent, 0.55f)
+        );
+
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonHovered,
+            Darken(menuAccent, 0.42f)
+        );
+
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonActive,
+            menuAccent
         );
     }
     else {
         ImGui::PushStyleColor(
             ImGuiCol_Button,
-            ImVec4(0.055f, 0.070f, 0.100f, 1.0f)
+            ImVec4(0.055f, 0.065f, 0.105f, 0.95f)
+        );
+
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonHovered,
+            ImVec4(0.10f, 0.11f, 0.17f, 1.0f)
+        );
+
+        ImGui::PushStyleColor(
+            ImGuiCol_ButtonActive,
+            Darken(menuAccent, 0.55f)
         );
     }
 
-    if (ImGui::Button(label, ImVec2(width, 34.0f))) {
+    ImGui::PushStyleColor(
+        ImGuiCol_Text,
+        ImVec4(0.96f, 0.97f, 1.0f, 1.0f)
+    );
+
+    if (ImGui::Button(label, ImVec2(width, 37.0f))) {
         selectedTab = index;
     }
 
-    ImGui::PopStyleColor(active ? 2 : 1);
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
 }
 
 static void SectionTitle(
@@ -905,23 +490,39 @@ static void FeatureCard(
     bool *enabled,
     ImVec4 *color
 ) {
+    if (!enabled) return;
+
+    float cardHeight = color ? 78.0f : 65.0f;
+
     ImGui::PushStyleVar(
         ImGuiStyleVar_ChildRounding,
-        9.0f
+        12.0f
     );
 
     ImGui::PushStyleColor(
         ImGuiCol_ChildBg,
-        ImVec4(0.055f, 0.065f, 0.095f, 0.96f)
+        ImVec4(0.0f, 0.0f, 0.0f, 0.0f)
     );
-
-    float cardHeight = color ? 76.0f : 58.0f;
 
     ImGui::BeginChild(
         title,
         ImVec2(0, cardHeight),
-        true
+        false
     );
+
+    ImVec2 p = ImGui::GetWindowPos();
+    ImVec2 sz = ImGui::GetWindowSize();
+
+    DrawPearlPanel(
+        ImGui::GetWindowDrawList(),
+        p,
+        ImVec2(p.x + sz.x, p.y + sz.y),
+        11.0f,
+        menuAccent,
+        0.9f
+    );
+
+    ImGui::SetCursorPos(ImVec2(12.0f, 9.0f));
 
     ImGui::Checkbox(title, enabled);
 
@@ -929,11 +530,16 @@ static void FeatureCard(
         ImGui::SameLine();
 
         ImGui::SetCursorPosX(
-            ImGui::GetWindowWidth() - 43.0f
+            ImGui::GetWindowWidth() - 45.0f
         );
+
+        ImGui::SetCursorPosY(8.0f);
 
         ColorSquare(title, color);
     }
+
+    ImGui::SetCursorPosX(13.0f);
+    ImGui::SetCursorPosY(45.0f);
 
     ImGui::TextDisabled("%s", description);
 
@@ -957,13 +563,13 @@ static void StatusLine(
     ImGui::Text("%s", name);
 
     ImGui::SameLine(
-        ImGui::GetWindowContentRegionMax().x - 82.0f
+        ImGui::GetWindowContentRegionMax().x - 83.0f
     );
 
     ImGui::TextColored(
         status
-            ? ImVec4(0.30f, 0.88f, 0.58f, 1.0f)
-            : ImVec4(1.0f, 0.35f, 0.38f, 1.0f),
+            ? ImVec4(0.30f, 0.90f, 0.62f, 1.0f)
+            : ImVec4(1.0f, 0.35f, 0.42f, 1.0f),
         "%s",
         status ? "READY" : "NOT READY"
     );
@@ -976,6 +582,27 @@ static void StatusLine(
 }
 
 // =====================================================
+// OVERLAY VISIBILITY
+// =====================================================
+
+static bool ShouldRenderOverlay(void) {
+    return isMenuOpen || (show_silent && show_fov);
+}
+
+static void UpdateOverlayVisibility(Menu *menu) {
+    if (!menu || !menu.view) return;
+
+    bool shouldShow = ShouldRenderOverlay();
+
+    menu.view.hidden = !shouldShow;
+
+    if ([menu.view isKindOfClass:[MTKView class]]) {
+        MTKView *metalView = (MTKView *)menu.view;
+        metalView.paused = !shouldShow;
+    }
+}
+
+// =====================================================
 // TOUCH INPUT
 // =====================================================
 
@@ -983,6 +610,14 @@ static void StatusLine(
 @end
 
 @implementation NOVAMTKView
+
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)point;
+    (void)event;
+
+    // When the menu is closed, touches pass through to the game.
+    return isMenuOpen;
+}
 
 - (void)updateTouch:(NSSet<UITouch *> *)touches {
     if (!g_ctx || touches.count == 0) return;
@@ -1045,7 +680,8 @@ static void StatusLine(
         float newValue = 0.0f;
 
         do {
-            newValue = oldValue - deltaY / 45.0f;
+            // Positive wheel follows a downward finger movement.
+            newValue = oldValue + deltaY / 45.0f;
 
             if (newValue > 4.0f) newValue = 4.0f;
             if (newValue < -4.0f) newValue = -4.0f;
@@ -1138,7 +774,7 @@ static void StatusLine(
         io.LogFilename = nullptr;
         io.FontGlobalScale = 1.0f;
 
-        ApplyDesign(kDesignNova);
+        ApplyTheme(kThemePurple);
 
         g_imgui = true;
     }
@@ -1188,7 +824,7 @@ static void StatusLine(
 }
 
 // =====================================================
-// SIZE CHANGE
+// SIZE
 // =====================================================
 
 - (void)mtkView:(MTKView *)view
@@ -1206,9 +842,7 @@ static void StatusLine(
         return;
     }
 
-    if (view.hidden || !isMenuOpen) {
-        return;
-    }
+    if (view.hidden) return;
 
     ImGui::SetCurrentContext(g_ctx);
 
@@ -1241,7 +875,6 @@ static void StatusLine(
 
     io.DeltaTime = 1.0f / 60.0f;
 
-    // Consume touch wheel movement atomically.
     io.MouseWheel = g_pendingWheel.exchange(0.0f);
 
     ImGui::NewFrame();
@@ -1251,552 +884,361 @@ static void StatusLine(
     float screenW = io.DisplaySize.x;
     float screenH = io.DisplaySize.y;
 
-    float winW = fminf(430.0f, screenW * 0.91f);
-    float winH = fminf(620.0f, screenH * 0.82f);
-
-    winW = fmaxf(
-        260.0f,
-        fminf(winW, screenW - 16.0f)
-    );
-
-    winH = fmaxf(
-        350.0f,
-        fminf(winH, screenH - 28.0f)
-    );
-
-    ImGui::SetNextWindowSize(
-        ImVec2(winW, winH),
-        ImGuiCond_Always
-    );
-
-    ImGui::SetNextWindowPos(
-        ImVec2(
-            (screenW - winW) * 0.5f,
-            (screenH - winH) * 0.5f
-        ),
-        ImGuiCond_Always
-    );
-
-    ImGui::Begin(
-        "NOVA",
-        nullptr,
-        ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoCollapse |
-        ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoSavedSettings
-    );
+    bool closePressed = false;
 
     // =================================================
-    // BACKGROUND GRAPHICS
+    // MENU WINDOW
     // =================================================
 
-    ImDrawList *windowDraw =
-        ImGui::GetWindowDrawList();
+    if (isMenuOpen) {
+        float winW = fminf(430.0f, screenW * 0.91f);
+        float winH = fminf(620.0f, screenH * 0.82f);
 
-    ImVec2 windowPos =
-        ImGui::GetWindowPos();
-
-    ImVec2 windowSize =
-        ImGui::GetWindowSize();
-
-    DrawHeaderGraphics(
-        windowDraw,
-        ImVec2(windowPos.x + 12.0f, windowPos.y + 3.0f),
-        windowSize.x - 24.0f,
-        34.0f,
-        time
-    );
-
-    // Small accent strip
-    windowDraw->AddRectFilled(
-        ImVec2(
-            windowPos.x + 14.0f,
-            windowPos.y + 39.0f
-        ),
-        ImVec2(
-            windowPos.x + windowSize.x - 14.0f,
-            windowPos.y + 41.0f
-        ),
-        ColorU32(menuAccent, 0.45f),
-        2.0f
-    );
-
-    // =================================================
-    // HEADER
-    // =================================================
-
-    ImGui::TextColored(menuAccent, "NOVA");
-
-    ImGui::SameLine();
-
-    ImGui::TextDisabled("/ NEURAL INTERFACE");
-
-    ImGui::SameLine(
-        ImGui::GetWindowContentRegionMax().x - 34.0f
-    );
-
-    bool closePressed =
-        ImGui::Button("X", ImVec2(27, 25));
-
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // =================================================
-    // NAVIGATION
-    // =================================================
-
-    float tabSpacing =
-        ImGui::GetStyle().ItemSpacing.x;
-
-    float tabWidth =
-        (ImGui::GetContentRegionAvail().x -
-         tabSpacing * 2.0f) / 3.0f;
-
-    TabButton("VISUALS", 0, tabWidth);
-
-    ImGui::SameLine();
-
-    TabButton("AIM", 1, tabWidth);
-
-    ImGui::SameLine();
-
-    TabButton("SETTINGS", 2, tabWidth);
-
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    // =================================================
-    // SCROLLABLE CONTENT
-    // =================================================
-
-    ImGui::BeginChild(
-        "NOVA_CONTENT",
-        ImVec2(0, 0),
-        false,
-        ImGuiWindowFlags_NoScrollbar
-    );
-
-    // =================================================
-    // VISUALS
-    // =================================================
-
-    if (selectedTab == 0) {
-        SectionTitle(
-            "VISUAL SYSTEM",
-            "Customize visual appearance"
+        winW = fmaxf(
+            260.0f,
+            fminf(winW, screenW - 16.0f)
         );
 
-        FeatureCard(
-            "Wallhack (ESP)",
-            "Wallhack visual feature",
-            &show_wh,
-            &wallhackColor
+        winH = fmaxf(
+            350.0f,
+            fminf(winH, screenH - 28.0f)
         );
 
-        FeatureCard(
-            "Skeleton",
-            "Skeleton visibility and color",
-            &show_skeleton,
-            &skeletonColor
+        ImGui::SetNextWindowSize(
+            ImVec2(winW, winH),
+            ImGuiCond_Always
+        );
+
+        ImGui::SetNextWindowPos(
+            ImVec2(
+                (screenW - winW) * 0.5f,
+                (screenH - winH) * 0.5f
+            ),
+            ImGuiCond_Always
+        );
+
+        ImGui::Begin(
+            "NOVA PEARL",
+            nullptr,
+            ImGuiWindowFlags_NoResize |
+            ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoTitleBar |
+            ImGuiWindowFlags_NoSavedSettings
+        );
+
+        ImDrawList *windowDraw =
+            ImGui::GetWindowDrawList();
+
+        ImVec2 windowPos =
+            ImGui::GetWindowPos();
+
+        ImVec2 windowSize =
+            ImGui::GetWindowSize();
+
+        // Glossy header
+        DrawPearlHeader(
+            windowDraw,
+            ImVec2(windowPos.x + 11.0f, windowPos.y + 4.0f),
+            windowSize.x - 22.0f,
+            42.0f,
+            time
+        );
+
+        // Header text
+        ImGui::TextColored(
+            Lighten(menuAccent, 0.22f),
+            "NOVA"
+        );
+
+        ImGui::SameLine();
+
+        ImGui::TextDisabled("/ PEARL INTERFACE");
+
+        ImGui::SameLine(
+            ImGui::GetWindowContentRegionMax().x - 34.0f
+        );
+
+        closePressed = ImGui::Button(
+            "X",
+            ImVec2(27.0f, 25.0f)
         );
 
         ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
-        ImGui::TextColored(
-            menuAccent,
-            "LIVE PREVIEW"
-        );
+        // =================================================
+        // NAVIGATION
+        // =================================================
 
-        ImVec2 p = ImGui::GetCursorScreenPos();
+        float tabSpacing =
+            ImGui::GetStyle().ItemSpacing.x;
 
-        float previewW =
-            ImGui::GetContentRegionAvail().x;
+        float tabWidth =
+            (ImGui::GetContentRegionAvail().x -
+             tabSpacing * 2.0f) / 3.0f;
 
-        ImDrawList *draw =
-            ImGui::GetWindowDrawList();
+        TabButton("VISUALS", 0, tabWidth);
 
-        ImVec2 a(p.x, p.y + 3.0f);
-        ImVec2 b(p.x + previewW, p.y + 108.0f);
+        ImGui::SameLine();
 
-        draw->AddRectFilled(
-            a,
-            b,
-            IM_COL32(12, 16, 29, 255),
-            9.0f
-        );
+        TabButton("AIM", 1, tabWidth);
 
-        draw->AddRect(
-            a,
-            b,
-            ColorU32(menuAccent, 0.30f),
-            9.0f,
-            0,
-            1.0f
-        );
+        ImGui::SameLine();
 
-        if (show_wh) {
-            draw->AddRect(
-                ImVec2(a.x + 10, a.y + 14),
-                ImVec2(a.x + 90, a.y + 58),
-                ColorU32(wallhackColor),
-                5.0f,
-                0,
-                2.0f
-            );
+        TabButton("SETTINGS", 2, tabWidth);
 
-            draw->AddText(
-                ImVec2(a.x + 15, a.y + 65),
-                ColorU32(wallhackColor),
-                "ESP ACTIVE"
-            );
-        }
-        else {
-            draw->AddText(
-                ImVec2(a.x + 15, a.y + 30),
-                IM_COL32(105, 115, 140, 255),
-                "ESP DISABLED"
-            );
-        }
+        ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
-        if (show_skeleton) {
-            ImVec2 center(
-                a.x + previewW * 0.68f,
-                a.y + 55.0f
-            );
-
-            draw->AddCircle(
-                ImVec2(center.x, center.y - 29),
-                7.0f,
-                ColorU32(skeletonColor),
-                24,
-                1.8f
-            );
-
-            draw->AddLine(
-                ImVec2(center.x, center.y - 22),
-                ImVec2(center.x, center.y + 12),
-                ColorU32(skeletonColor),
-                1.8f
-            );
-
-            draw->AddLine(
-                ImVec2(center.x, center.y - 9),
-                ImVec2(center.x - 17, center.y + 2),
-                ColorU32(skeletonColor),
-                1.8f
-            );
-
-            draw->AddLine(
-                ImVec2(center.x, center.y - 9),
-                ImVec2(center.x + 17, center.y + 2),
-                ColorU32(skeletonColor),
-                1.8f
-            );
-
-            draw->AddLine(
-                ImVec2(center.x, center.y + 12),
-                ImVec2(center.x - 13, center.y + 40),
-                ColorU32(skeletonColor),
-                1.8f
-            );
-
-            draw->AddLine(
-                ImVec2(center.x, center.y + 12),
-                ImVec2(center.x + 13, center.y + 40),
-                ColorU32(skeletonColor),
-                1.8f
-            );
-        }
-
-        ImGui::Dummy(
-            ImVec2(previewW, 115.0f)
-        );
-    }
-
-    // =================================================
-    // AIM
-    // =================================================
-
-    else if (selectedTab == 1) {
-        SectionTitle(
-            "AIM CONTROL",
-            "Aim interface configuration"
-        );
-
-        ImGui::PushStyleColor(
-            ImGuiCol_ChildBg,
-            ImVec4(0.055f, 0.065f, 0.095f, 0.96f)
-        );
-
-        float aimCardHeight =
-            show_aimbot ? 155.0f : 65.0f;
+        // =================================================
+        // SCROLL CONTENT
+        // =================================================
 
         ImGui::BeginChild(
-            "AIMBOT_CARD",
-            ImVec2(0, aimCardHeight),
-            true
+            "PEARL_CONTENT",
+            ImVec2(0, 0),
+            false,
+            ImGuiWindowFlags_NoScrollbar
         );
 
-        ImGui::Checkbox(
-            "Aimbot",
-            &show_aimbot
-        );
+        // =================================================
+        // VISUALS
+        // =================================================
 
-        ImGui::TextDisabled(
-            "Aimbot interface switch"
-        );
+        if (selectedTab == 0) {
+            SectionTitle(
+                "VISUAL SYSTEM",
+                "Visual feature configuration"
+            );
 
-        if (show_aimbot) {
+            FeatureCard(
+                "Wallhack (ESP)",
+                "Wallhack visual feature",
+                &show_wh,
+                &wallhackColor
+            );
+
+            FeatureCard(
+                "Skeleton",
+                "Skeleton visibility and color",
+                &show_skeleton,
+                &skeletonColor
+            );
+        }
+
+        // =================================================
+        // AIM
+        // =================================================
+
+        else if (selectedTab == 1) {
+            SectionTitle(
+                "AIM CONTROL",
+                "Aim interface configuration"
+            );
+
+            // AIMBOT CARD
+            {
+                float cardHeight =
+                    show_aimbot ? 150.0f : 76.0f;
+
+                ImGui::BeginChild(
+                    "AIMBOT_CARD",
+                    ImVec2(0, cardHeight),
+                    false
+                );
+
+                ImVec2 p = ImGui::GetWindowPos();
+                ImVec2 sz = ImGui::GetWindowSize();
+
+                DrawPearlPanel(
+                    ImGui::GetWindowDrawList(),
+                    p,
+                    ImVec2(p.x + sz.x, p.y + sz.y),
+                    12.0f,
+                    menuAccent
+                );
+
+                ImGui::SetCursorPos(ImVec2(12, 10));
+
+                ImGui::Checkbox(
+                    "Aimbot",
+                    &show_aimbot
+                );
+
+                ImGui::SetCursorPos(ImVec2(13, 43));
+
+                ImGui::TextDisabled(
+                    "Aimbot interface switch"
+                );
+
+                if (show_aimbot) {
+                    ImGui::SetCursorPosY(72.0f);
+
+                    ImGui::TextColored(
+                        menuAccent,
+                        "AIM RADIUS"
+                    );
+
+                    ImGui::SameLine();
+
+                    ImGui::Text(
+                        "%.0f px",
+                        aim_radius
+                    );
+
+                    ImGui::SetNextItemWidth(-1.0f);
+
+                    ImGui::SliderFloat(
+                        "##AIM_RADIUS",
+                        &aim_radius,
+                        5.0f,
+                        150.0f,
+                        "%.0f px"
+                    );
+                }
+
+                ImGui::EndChild();
+            }
+
             ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
+
+            // SILENT AIM CARD
+            {
+                float cardHeight =
+                    show_silent ? 218.0f : 76.0f;
+
+                ImGui::BeginChild(
+                    "SILENT_CARD",
+                    ImVec2(0, cardHeight),
+                    false
+                );
+
+                ImVec2 p = ImGui::GetWindowPos();
+                ImVec2 sz = ImGui::GetWindowSize();
+
+                DrawPearlPanel(
+                    ImGui::GetWindowDrawList(),
+                    p,
+                    ImVec2(p.x + sz.x, p.y + sz.y),
+                    12.0f,
+                    menuAccent
+                );
+
+                ImGui::SetCursorPos(ImVec2(12, 10));
+
+                ImGui::Checkbox(
+                    "Silent Aim",
+                    &show_silent
+                );
+
+                ImGui::SetCursorPos(ImVec2(13, 43));
+
+                ImGui::TextDisabled(
+                    "Silent Aim interface switch"
+                );
+
+                if (show_silent) {
+                    ImGui::SetCursorPosY(76.0f);
+
+                    ImGui::TextColored(
+                        menuAccent,
+                        "FOV CONFIGURATION"
+                    );
+
+                    ImGui::Spacing();
+
+                    ImGui::Checkbox(
+                        "Show FOV",
+                        &show_fov
+                    );
+
+                    ImGui::Spacing();
+
+                    ImGui::Text(
+                        "FOV Radius: %.0f px",
+                        fov_radius
+                    );
+
+                    ImGui::SetNextItemWidth(-1.0f);
+
+                    ImGui::SliderFloat(
+                        "##FOV_RADIUS",
+                        &fov_radius,
+                        5.0f,
+                        150.0f,
+                        "%.0f px"
+                    );
+
+                    ImGui::Spacing();
+
+                    ImGui::Text("FOV COLOR");
+
+                    ImGui::SameLine();
+
+                    ColorSquare(
+                        "FOV spectrum",
+                        &fovColor
+                    );
+                }
+
+                ImGui::EndChild();
+            }
+        }
+
+        // =================================================
+        // SETTINGS
+        // =================================================
+
+        else if (selectedTab == 2) {
+            SectionTitle(
+                "PERSONALIZATION",
+                "Choose your pearl color"
+            );
 
             ImGui::TextColored(
                 menuAccent,
-                "AIM RADIUS"
+                "INTERFACE THEME"
             );
 
-            ImGui::Text(
-                "Radius: %.0f",
-                aim_radius
-            );
-
-            ImGui::SetNextItemWidth(-1.0f);
-
-            ImGui::SliderFloat(
-                "##AIM_RADIUS",
-                &aim_radius,
-                5.0f,
-                150.0f,
-                "%.0f px"
-            );
-        }
-
-        ImGui::EndChild();
-
-        ImGui::Spacing();
-
-        ImGui::BeginChild(
-            "SILENT_CARD",
-            ImVec2(0, show_silent ? 205.0f : 65.0f),
-            true
-        );
-
-        ImGui::Checkbox(
-            "Silent Aim",
-            &show_silent
-        );
-
-        ImGui::TextDisabled(
-            "Silent Aim interface switch"
-        );
-
-        if (show_silent) {
-            ImGui::Spacing();
-            ImGui::Separator();
-            ImGui::Spacing();
-
-            ImGui::TextColored(
-                menuAccent,
-                "FOV CONFIGURATION"
+            ImGui::TextDisabled(
+                "Select one of three pearl finishes"
             );
 
             ImGui::Spacing();
 
-            ImGui::Checkbox(
-                "Show FOV",
-                &show_fov
-            );
-
-            ImGui::Spacing();
-
-            ImGui::Text(
-                "FOV Radius: %.0f",
-                fov_radius
-            );
-
-            ImGui::SetNextItemWidth(-1.0f);
-
-            ImGui::SliderFloat(
-                "##FOV_RADIUS",
-                &fov_radius,
-                5.0f,
-                150.0f,
-                "%.0f px"
-            );
-
-            ImGui::Spacing();
-
-            ImGui::Text("FOV COLOR");
-
-            ImGui::SameLine();
-
-            ColorSquare(
-                "FOV spectrum",
-                &fovColor
-            );
-        }
-
-        ImGui::EndChild();
-
-        ImGui::PopStyleColor();
-
-        ImGui::Spacing();
-
-        ImGui::TextColored(
-            menuAccent,
-            "AIM PREVIEW"
-        );
-
-        ImVec2 previewPos =
-            ImGui::GetCursorScreenPos();
-
-        float previewWidth =
-            ImGui::GetContentRegionAvail().x;
-
-        ImDrawList *previewDraw =
-            ImGui::GetWindowDrawList();
-
-        ImVec2 previewCenter(
-            previewPos.x + previewWidth * 0.5f,
-            previewPos.y + 65.0f
-        );
-
-        previewDraw->AddRectFilled(
-            ImVec2(previewPos.x, previewPos.y),
-            ImVec2(
-                previewPos.x + previewWidth,
-                previewPos.y + 130.0f
-            ),
-            IM_COL32(10, 14, 25, 255),
-            9.0f
-        );
-
-        previewDraw->AddRect(
-            ImVec2(previewPos.x, previewPos.y),
-            ImVec2(
-                previewPos.x + previewWidth,
-                previewPos.y + 130.0f
-            ),
-            ColorU32(menuAccent, 0.28f),
-            9.0f
-        );
-
-        if (show_aimbot) {
-            previewDraw->AddCircle(
-                previewCenter,
-                aim_radius,
-                ColorU32(menuAccent, 0.85f),
-                64,
-                1.8f
-            );
-        }
-
-        if (show_silent && show_fov) {
-            previewDraw->AddCircle(
-                previewCenter,
-                fov_radius,
-                ColorU32(fovColor, 0.95f),
-                64,
-                2.0f
-            );
-        }
-
-        previewDraw->AddCircleFilled(
-            previewCenter,
-            2.5f,
-            ColorU32(menuAccent)
-        );
-
-        if (!show_aimbot && !show_silent) {
-            previewDraw->AddText(
-                ImVec2(
-                    previewPos.x + 13.0f,
-                    previewPos.y + 57.0f
-                ),
-                IM_COL32(115, 125, 150, 255),
-                "AIM SYSTEM DISABLED"
-            );
-        }
-
-        ImGui::Dummy(
-            ImVec2(previewWidth, 137.0f)
-        );
-    }
-
-    // =================================================
-    // SETTINGS
-    // =================================================
-
-    else if (selectedTab == 2) {
-        SectionTitle(
-            "PERSONALIZATION",
-            "Build your own NOVA atmosphere"
-        );
-
-        ImGui::TextColored(
-            menuAccent,
-            "INTERFACE DESIGN"
-        );
-
-        const char *currentDesign =
-            selectedDesign == kDesignNova ? "NOVA" :
-            selectedDesign == kDesignCarbon ? "CARBON" :
-            selectedDesign == kDesignNebula ? "NEBULA" :
-            "NEON METAL";
-
-        ImGui::TextDisabled(
-            "Current: %s",
-            currentDesign
-        );
-
-        ImGui::Spacing();
-
-        if (ImGui::Button(
-            designPickerOpen
-                ? "CLOSE DESIGN SELECTOR"
-                : "CHANGE DESIGN",
-            ImVec2(-1.0f, 36.0f)
-        )) {
-            designPickerOpen = !designPickerOpen;
-        }
-
-        if (designPickerOpen) {
-            ImGui::Spacing();
-
-            const char *names[] = {
-                "NOVA",
-                "CARBON",
-                "NEBULA",
-                "NEON METAL"
+            const char *themeNames[] = {
+                "PURPLE",
+                "RED",
+                "BLUE"
             };
 
-            const float spacing = 8.0f;
+            const int themeCount = 3;
+
+            float spacing = 7.0f;
 
             float availableWidth =
                 ImGui::GetContentRegionAvail().x;
 
-            float cardWidth =
-                (availableWidth - spacing) * 0.5f;
+            float themeWidth =
+                (availableWidth - spacing * 2.0f) / 3.0f;
 
-            const float cardHeight = 44.0f;
-
-            for (int i = 0; i < 4; i++) {
-                if (i == 1 || i == 3) {
+            for (int i = 0; i < themeCount; i++) {
+                if (i > 0) {
                     ImGui::SameLine(0.0f, spacing);
                 }
 
-                bool active = selectedDesign == i;
-                ImVec4 accent = DesignAccent(i);
+                ImVec4 accent = ThemeAccent(i);
+                bool active = selectedTheme == i;
 
                 ImGui::PushID(i);
 
                 ImGui::PushStyleColor(
                     ImGuiCol_Button,
                     active
-                        ? Darken(accent, 0.65f)
-                        : ImVec4(0.065f, 0.080f, 0.105f, 1.0f)
+                        ? Darken(accent, 0.48f)
+                        : ImVec4(0.045f, 0.050f, 0.085f, 1.0f)
                 );
 
                 ImGui::PushStyleColor(
@@ -1813,241 +1255,168 @@ static void StatusLine(
                     ImGuiCol_Border,
                     active
                         ? accent
-                        : ImVec4(0.18f, 0.22f, 0.28f, 0.8f)
+                        : ImVec4(0.25f, 0.25f, 0.36f, 0.6f)
                 );
 
                 ImGui::PushStyleVar(
                     ImGuiStyleVar_FrameBorderSize,
-                    active ? 1.2f : 0.5f
+                    active ? 1.2f : 0.6f
                 );
 
                 if (ImGui::Button(
-                    names[i],
-                    ImVec2(cardWidth, cardHeight)
+                    themeNames[i],
+                    ImVec2(themeWidth, 45.0f)
                 )) {
-                    ApplyDesign(i);
-                    designPickerOpen = false;
+                    ApplyTheme(i);
                 }
 
                 ImGui::PopStyleVar();
                 ImGui::PopStyleColor(4);
                 ImGui::PopID();
             }
-        }
 
-        ImGui::Separator();
-        ImGui::Spacing();
+            ImGui::Spacing();
 
-        // =================================================
-        // ACCENT COLOR
-        // =================================================
+            // Current theme preview strip
+            {
+                ImVec2 p = ImGui::GetCursorScreenPos();
 
-        ImGui::TextColored(
-            menuAccent,
-            "ACCENT COLOR"
-        );
+                float w = ImGui::GetContentRegionAvail().x;
 
-        ImGui::TextDisabled(
-            "One color controls the whole interface"
-        );
+                ImVec2 a(p.x, p.y);
+                ImVec2 b(p.x + w, p.y + 48.0f);
 
-        ImGui::Spacing();
+                DrawPearlPanel(
+                    ImGui::GetWindowDrawList(),
+                    a,
+                    b,
+                    10.0f,
+                    menuAccent
+                );
 
-        if (ColorSquare(
-            "Accent spectrum",
-            &menuAccent
-        )) {
-            // Important: do not call ApplyDesign here.
-            // It would replace the custom color with
-            // the default accent of the selected theme.
-            ApplyAccent(menuAccent);
-        }
+                ImGui::SetCursorScreenPos(
+                    ImVec2(p.x + 12.0f, p.y + 15.0f)
+                );
 
-        ImGui::SameLine();
+                ImGui::TextColored(
+                    Lighten(menuAccent, 0.24f),
+                    "PEARL FINISH ACTIVE"
+                );
 
-        ImGui::TextColored(
-            menuAccent,
-            "CUSTOM ACCENT"
-        );
-
-        ImGui::Spacing();
-
-        // Quick color presets
-        ImGui::TextDisabled("QUICK COLORS");
-
-        ImVec4 presets[] = {
-            ImVec4(0.10f, 0.90f, 0.48f, 1.0f),
-            ImVec4(0.10f, 0.70f, 1.00f, 1.0f),
-            ImVec4(0.72f, 0.30f, 1.00f, 1.0f),
-            ImVec4(1.00f, 0.30f, 0.40f, 1.0f),
-            ImVec4(1.00f, 0.65f, 0.15f, 1.0f),
-            ImVec4(0.10f, 0.95f, 0.85f, 1.0f)
-        };
-
-        for (int i = 0; i < 6; i++) {
-            ImGui::PushID(100 + i);
-
-            if (i > 0) {
-                ImGui::SameLine();
+                ImGui::Dummy(ImVec2(w, 55.0f));
             }
 
-            if (ImGui::ColorButton(
-                "##preset",
-                presets[i],
-                ImGuiColorEditFlags_NoTooltip,
-                ImVec2(29.0f, 27.0f)
-            )) {
-                ApplyAccent(presets[i]);
-            }
+            ImGui::Separator();
+            ImGui::Spacing();
 
-            ImGui::PopID();
-        }
+            // =================================================
+            // SYSTEM DIAGNOSTICS
+            // =================================================
 
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
+            ImGui::TextColored(
+                menuAccent,
+                "SYSTEM DIAGNOSTICS"
+            );
 
-        // =================================================
-        // ANIMATION ENGINE
-        // =================================================
+            ImGui::TextDisabled(
+                "Interface and rendering status"
+            );
 
-        ImGui::TextColored(
-            menuAccent,
-            "ANIMATION ENGINE"
-        );
-
-        ImGui::TextDisabled("MOTIF");
-
-        ImGui::SameLine();
-
-        ImGui::TextColored(
-            Lighten(menuAccent, 0.20f),
-            "%s",
-            selectedDesign == kDesignNova
-                ? "NETWORK + WAVE"
-                : selectedDesign == kDesignCarbon
-                    ? "SCANLINE SWEEP"
-                    : selectedDesign == kDesignNebula
-                        ? "NEBULA CLOUDS"
-                        : "NEON REACTOR"
-        );
-
-        ImGui::Spacing();
-
-        ImGui::TextDisabled(
-            "NOVA UI / METAL EDITION"
-        );
-
-        ImGui::Spacing();
-        ImGui::Separator();
-        ImGui::Spacing();
-
-        // =================================================
-        // SYSTEM DIAGNOSTICS
-        // =================================================
-
-        ImGui::TextColored(
-            menuAccent,
-            "SYSTEM DIAGNOSTICS"
-        );
-
-        ImGui::TextDisabled(
-            "Interface and rendering status"
-        );
-
-        ImGui::Spacing();
-
-        if (ImGui::Button(
-            diagnosticsExpanded
-                ? "HIDE DIAGNOSTICS"
-                : "SHOW DIAGNOSTICS",
-            ImVec2(-1.0f, 32.0f)
-        )) {
-            diagnosticsExpanded = !diagnosticsExpanded;
-        }
-
-        if (diagnosticsExpanded) {
             ImGui::Spacing();
 
             if (ImGui::Button(
-                "RUN UI CHECK",
-                ImVec2(-1.0f, 35.0f)
+                diagnosticsExpanded
+                    ? "HIDE DIAGNOSTICS"
+                    : "SHOW DIAGNOSTICS",
+                ImVec2(-1.0f, 34.0f)
             )) {
-                diagnosticsExecuted = true;
+                diagnosticsExpanded = !diagnosticsExpanded;
             }
 
-            ImGui::Spacing();
+            if (diagnosticsExpanded) {
+                ImGui::Spacing();
 
-            ImGui::BeginChild(
-                "DIAGNOSTICS_PANEL",
-                ImVec2(0, 145.0f),
-                true
-            );
+                if (ImGui::Button(
+                    "RUN UI CHECK",
+                    ImVec2(-1.0f, 36.0f)
+                )) {
+                    diagnosticsExecuted = true;
+                }
 
-            bool viewReady = self.view != nil;
-            bool deviceReady = self.device != nil;
-            bool queueReady = self.queue != nil;
+                ImGui::Spacing();
 
-            StatusLine(
-                "ImGui context",
-                g_imgui && g_ctx != nullptr,
-                "UI rendering context"
-            );
-
-            StatusLine(
-                "Metal backend",
-                g_metal,
-                "ImGui Metal renderer"
-            );
-
-            StatusLine(
-                "Metal device",
-                deviceReady,
-                "GPU device availability"
-            );
-
-            StatusLine(
-                "Command queue",
-                queueReady,
-                "Metal command queue"
-            );
-
-            StatusLine(
-                "Menu view",
-                viewReady,
-                "Overlay view availability"
-            );
-
-            ImGui::EndChild();
-
-            ImGui::Spacing();
-
-            if (diagnosticsExecuted) {
-                ImGui::TextColored(
-                    menuAccent,
-                    "UI CHECK COMPLETED"
+                ImGui::BeginChild(
+                    "DIAGNOSTICS_PANEL",
+                    ImVec2(0, 170.0f),
+                    true
                 );
 
-                ImGui::TextDisabled(
-                    "This check covers the menu renderer only."
+                bool viewReady = self.view != nil;
+                bool deviceReady = self.device != nil;
+                bool queueReady = self.queue != nil;
+
+                StatusLine(
+                    "ImGui context",
+                    g_imgui && g_ctx != nullptr,
+                    "UI rendering context"
                 );
-            }
-            else {
-                ImGui::TextDisabled(
-                    "Press RUN UI CHECK to refresh status."
+
+                StatusLine(
+                    "Metal backend",
+                    g_metal,
+                    "ImGui Metal renderer"
                 );
+
+                StatusLine(
+                    "Metal device",
+                    deviceReady,
+                    "GPU device availability"
+                );
+
+                StatusLine(
+                    "Command queue",
+                    queueReady,
+                    "Metal command queue"
+                );
+
+                StatusLine(
+                    "Menu view",
+                    viewReady,
+                    "Overlay view availability"
+                );
+
+                ImGui::EndChild();
+
+                ImGui::Spacing();
+
+                if (diagnosticsExecuted) {
+                    ImGui::TextColored(
+                        menuAccent,
+                        "UI CHECK COMPLETED"
+                    );
+
+                    ImGui::TextDisabled(
+                        "Renderer check completed."
+                    );
+                }
+                else {
+                    ImGui::TextDisabled(
+                        "Press RUN UI CHECK to refresh status."
+                    );
+                }
             }
         }
+
+        ImGui::EndChild();
+
+        ImGui::End();
     }
 
-    ImGui::EndChild();
-
-    ImGui::End();
-
     // =================================================
-    // FOV DISPLAY
+    // FOV OVERLAY
     // =================================================
 
+    // This is drawn even while the menu is closed.
     if (show_silent && show_fov) {
         ImDrawList *bg =
             ImGui::GetBackgroundDrawList();
@@ -2065,7 +1434,7 @@ static void StatusLine(
             fov_radius,
             ColorU32(
                 fovColor,
-                0.75f + pulse * 0.20f
+                0.78f + pulse * 0.18f
             ),
             96,
             2.0f
@@ -2074,7 +1443,7 @@ static void StatusLine(
         bg->AddCircle(
             center,
             fov_radius + 3.0f + pulse * 2.0f,
-            ColorU32(fovColor, 0.16f),
+            ColorU32(fovColor, 0.14f),
             96,
             1.0f
         );
@@ -2111,11 +1480,13 @@ static void StatusLine(
     [cb presentDrawable:drawable];
     [cb commit];
 
+    // =================================================
+    // CLOSE MENU
+    // =================================================
+
     if (closePressed) {
         isMenuOpen = false;
-
-        view.hidden = YES;
-        view.paused = YES;
+        UpdateOverlayVisibility(self);
     }
 }
 
@@ -2196,12 +1567,9 @@ static void StatusLine(
 
             isMenuOpen = !isMenuOpen;
 
-            sharedMenu.view.hidden = !isMenuOpen;
-            sharedMenu.mtk.paused = !isMenuOpen;
+            sharedMenu.mtk.frame = window.bounds;
 
             if (isMenuOpen) {
-                sharedMenu.mtk.frame = window.bounds;
-
                 [window bringSubviewToFront:sharedMenu.view];
 
                 if (g_ctx) {
@@ -2216,6 +1584,8 @@ static void StatusLine(
                     g_touchTracking = false;
                 }
             }
+
+            UpdateOverlayVisibility(sharedMenu);
         }
     );
 }
