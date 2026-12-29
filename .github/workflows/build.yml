@@ -1,44 +1,36 @@
-
 name: Build Dylib
-
-on: [push, workflow_dispatch]
-
+on:
+  push:
+  workflow_dispatch:
 permissions:
   contents: read
-
 jobs:
   build:
     name: Build iOS Package
-    runs-on: ubuntu-latest
+    runs-on: macos-latest
     timeout-minutes: 30
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           submodules: recursive
-
-       - name: Install dependencies
+      - name: Install dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ldid dpkg
-
+          brew update
+          brew install ldid dpkg
       - name: Install Theos
         run: |
           git clone --depth 1 --recursive https://github.com/theos/theos.git "$HOME/theos"
           echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-
       - name: Verify Theos
         run: |
-          test -f "$THEOS/makefiles/common.mk"
+          test -f "$HOME/theos/makefiles/common.mk"
           echo "Theos is ready"
-
       - name: Build
         run: |
           set -eux
           make clean
           make package
-
       - name: Upload package
         if: always()
         uses: actions/upload-artifact@v4
