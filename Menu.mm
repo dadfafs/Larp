@@ -13,6 +13,13 @@
 #include <math.h>
 #include <string.h>
 #include <atomic>
+#include <mutex>
+
+// =====================================================
+// SYNCHRONIZATION
+// =====================================================
+
+static std::recursive_mutex g_imguiMutex;
 
 // =====================================================
 // NOVA / PEARL STATE
@@ -31,10 +38,9 @@ static ImVec4 wallhackColor = ImVec4(0.20f, 0.85f, 1.00f, 1.00f);
 static ImVec4 skeletonColor = ImVec4(0.70f, 0.35f, 1.00f, 1.00f);
 static ImVec4 fovColor = ImVec4(0.35f, 0.75f, 1.00f, 1.00f);
 
-static bool isMenuOpen = false;
+static std::atomic<bool> isMenuOpen(false);
 static int selectedTab = 0;
 
-// 0 = Purple, 1 = Red, 2 = Blue
 enum {
     kThemePurple = 0,
     kThemeRed = 1,
@@ -225,7 +231,6 @@ static void DrawPearlPanel(
 ) {
     if (!draw) return;
 
-    // Outer soft glow
     draw->AddRectFilled(
         ImVec2(a.x - 2.0f, a.y - 2.0f),
         ImVec2(b.x + 2.0f, b.y + 2.0f),
@@ -233,7 +238,6 @@ static void DrawPearlPanel(
         rounding + 3.0f
     );
 
-    // Deep glossy base
     draw->AddRectFilledMultiColor(
         a,
         b,
@@ -243,7 +247,6 @@ static void DrawPearlPanel(
         IM_COL32(23, 14, 38, 248)
     );
 
-    // Upper pearlescent reflection
     draw->AddRectFilledMultiColor(
         ImVec2(a.x + 1.0f, a.y + 1.0f),
         ImVec2(b.x - 1.0f, a.y + (b.y - a.y) * 0.48f),
@@ -253,7 +256,6 @@ static void DrawPearlPanel(
         ColorU32(accent, 0.12f * opacity)
     );
 
-    // Lower dark reflection
     draw->AddRectFilledMultiColor(
         ImVec2(a.x + 1.0f, a.y + (b.y - a.y) * 0.48f),
         ImVec2(b.x - 1.0f, b.y - 1.0f),
@@ -263,7 +265,6 @@ static void DrawPearlPanel(
         ColorU32(accent, 0.025f * opacity)
     );
 
-    // Thin glossy highlight
     draw->AddLine(
         ImVec2(a.x + rounding, a.y + 1.5f),
         ImVec2(b.x - rounding, a.y + 1.5f),
@@ -271,7 +272,6 @@ static void DrawPearlPanel(
         1.0f
     );
 
-    // Pearl edge
     draw->AddRect(
         a,
         b,
@@ -281,7 +281,6 @@ static void DrawPearlPanel(
         1.0f
     );
 
-    // Inner highlight
     draw->AddRect(
         ImVec2(a.x + 1.0f, a.y + 1.0f),
         ImVec2(b.x - 1.0f, b.y - 1.0f),
@@ -304,19 +303,9 @@ static void DrawPearlHeader(
     ImVec2 a(pos.x, pos.y);
     ImVec2 b(pos.x + width, pos.y + height);
 
-    DrawPearlPanel(
-        draw,
-        a,
-        b,
-        12.0f,
-        menuAccent,
-        1.0f
-    );
+    DrawPearlPanel(draw, a, b, 12.0f, menuAccent, 1.0f);
 
-    // Slow moving glossy reflection
-    float sweep =
-        0.5f + 0.5f * sinf(time * 0.55f);
-
+    float sweep = 0.5f + 0.5f * sinf(time * 0.55f);
     float sx = pos.x + width * sweep;
 
     draw->AddLine(
@@ -333,14 +322,12 @@ static void DrawPearlHeader(
         1.0f
     );
 
-    // Small pearl highlight on the right
     ImVec2 center(
         pos.x + width - 22.0f,
         pos.y + height * 0.5f
     );
 
-    float pulse =
-        0.65f + 0.35f * sinf(time * 1.8f);
+    float pulse = 0.65f + 0.35f * sinf(time * 1.8f);
 
     draw->AddCircleFilled(
         center,
@@ -420,28 +407,13 @@ static void TabButton(
 ) {
     bool active = selectedTab == index;
 
-    ImGui::PushStyleVar(
-        ImGuiStyleVar_FrameRounding,
-        9.0f
-    );
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 9.0f);
 
     if (active) {
-        ImGui::PushStyleColor(
-            ImGuiCol_Button,
-            Darken(menuAccent, 0.55f)
-        );
-
-        ImGui::PushStyleColor(
-            ImGuiCol_ButtonHovered,
-            Darken(menuAccent, 0.42f)
-        );
-
-        ImGui::PushStyleColor(
-            ImGuiCol_ButtonActive,
-            menuAccent
-        );
-    }
-    else {
+        ImGui::PushStyleColor(ImGuiCol_Button, Darken(menuAccent, 0.55f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Darken(menuAccent, 0.42f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, menuAccent);
+    } else {
         ImGui::PushStyleColor(
             ImGuiCol_Button,
             ImVec4(0.055f, 0.065f, 0.105f, 0.95f)
@@ -467,14 +439,11 @@ static void TabButton(
         selectedTab = index;
     }
 
-    ImGui::PopStyleColor(3);
+    ImGui::PopStyleColor(4);
     ImGui::PopStyleVar();
 }
 
-static void SectionTitle(
-    const char *title,
-    const char *subtitle
-) {
+static void SectionTitle(const char *title, const char *subtitle) {
     ImGui::TextColored(menuAccent, "%s", title);
 
     if (subtitle) {
@@ -494,21 +463,14 @@ static void FeatureCard(
 
     float cardHeight = color ? 78.0f : 65.0f;
 
-    ImGui::PushStyleVar(
-        ImGuiStyleVar_ChildRounding,
-        12.0f
-    );
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 12.0f);
 
     ImGui::PushStyleColor(
         ImGuiCol_ChildBg,
         ImVec4(0.0f, 0.0f, 0.0f, 0.0f)
     );
 
-    ImGui::BeginChild(
-        title,
-        ImVec2(0, cardHeight),
-        false
-    );
+    ImGui::BeginChild(title, ImVec2(0, cardHeight), false);
 
     ImVec2 p = ImGui::GetWindowPos();
     ImVec2 sz = ImGui::GetWindowSize();
@@ -523,24 +485,17 @@ static void FeatureCard(
     );
 
     ImGui::SetCursorPos(ImVec2(12.0f, 9.0f));
-
     ImGui::Checkbox(title, enabled);
 
     if (color) {
         ImGui::SameLine();
-
-        ImGui::SetCursorPosX(
-            ImGui::GetWindowWidth() - 45.0f
-        );
-
+        ImGui::SetCursorPosX(ImGui::GetWindowWidth() - 45.0f);
         ImGui::SetCursorPosY(8.0f);
-
         ColorSquare(title, color);
     }
 
     ImGui::SetCursorPosX(13.0f);
     ImGui::SetCursorPosY(45.0f);
-
     ImGui::TextDisabled("%s", description);
 
     ImGui::EndChild();
@@ -557,7 +512,6 @@ static void StatusLine(
     const char *detail
 ) {
     ImGui::Bullet();
-
     ImGui::SameLine();
 
     ImGui::Text("%s", name);
@@ -586,18 +540,21 @@ static void StatusLine(
 // =====================================================
 
 static bool ShouldRenderOverlay(void) {
-    return isMenuOpen || (show_silent && show_fov);
+    return isMenuOpen.load() || (show_silent && show_fov);
 }
 
 static void UpdateOverlayVisibility(Menu *menu) {
-    if (!menu || !menu.view) return;
+    if (!menu) return;
+
+    UIView *overlayView = menu.view;
+    if (!overlayView) return;
 
     bool shouldShow = ShouldRenderOverlay();
 
-    menu.view.hidden = !shouldShow;
+    overlayView.hidden = !shouldShow;
 
-    if ([menu.view isKindOfClass:[MTKView class]]) {
-        MTKView *metalView = (MTKView *)menu.view;
+    if ([overlayView isKindOfClass:[MTKView class]]) {
+        MTKView *metalView = (MTKView *)overlayView;
         metalView.paused = !shouldShow;
     }
 }
@@ -615,12 +572,13 @@ static void UpdateOverlayVisibility(Menu *menu) {
     (void)point;
     (void)event;
 
-    // When the menu is closed, touches pass through to the game.
-    return isMenuOpen;
+    return isMenuOpen.load();
 }
 
 - (void)updateTouch:(NSSet<UITouch *> *)touches {
     if (!g_ctx || touches.count == 0) return;
+
+    std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
 
     ImGui::SetCurrentContext(g_ctx);
 
@@ -652,9 +610,13 @@ static void UpdateOverlayVisibility(Menu *menu) {
 
     g_pendingWheel.store(0.0f);
 
-    if (g_ctx) {
-        ImGui::SetCurrentContext(g_ctx);
-        ImGui::GetIO().MouseDown[0] = true;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
+
+        if (g_ctx) {
+            ImGui::SetCurrentContext(g_ctx);
+            ImGui::GetIO().MouseDown[0] = true;
+        }
     }
 }
 
@@ -664,7 +626,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
 
     [self updateTouch:touches];
 
-    if (!g_ctx || !g_touchTracking) return;
+    if (!g_touchTracking) return;
 
     UITouch *touch = touches.anyObject;
     if (!touch) return;
@@ -680,7 +642,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
         float newValue = 0.0f;
 
         do {
-            // Positive wheel follows a downward finger movement.
             newValue = oldValue + deltaY / 45.0f;
 
             if (newValue > 4.0f) newValue = 4.0f;
@@ -705,9 +666,13 @@ static void UpdateOverlayVisibility(Menu *menu) {
 
     g_touchTracking = false;
 
-    if (g_ctx) {
-        ImGui::SetCurrentContext(g_ctx);
-        ImGui::GetIO().MouseDown[0] = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
+
+        if (g_ctx) {
+            ImGui::SetCurrentContext(g_ctx);
+            ImGui::GetIO().MouseDown[0] = false;
+        }
     }
 }
 
@@ -718,9 +683,13 @@ static void UpdateOverlayVisibility(Menu *menu) {
     g_touchTracking = false;
     g_pendingWheel.store(0.0f);
 
-    if (g_ctx) {
-        ImGui::SetCurrentContext(g_ctx);
-        ImGui::GetIO().MouseDown[0] = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
+
+        if (g_ctx) {
+            ImGui::SetCurrentContext(g_ctx);
+            ImGui::GetIO().MouseDown[0] = false;
+        }
     }
 }
 
@@ -748,6 +717,8 @@ static void UpdateOverlayVisibility(Menu *menu) {
     self = [super init];
 
     if (!self) return nil;
+
+    std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
 
     _device = MTLCreateSystemDefaultDevice();
 
@@ -793,6 +764,12 @@ static void UpdateOverlayVisibility(Menu *menu) {
 // =====================================================
 
 - (void)loadView {
+    if (!self.device) {
+        self.view = [[UIView alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.view.backgroundColor = UIColor.clearColor;
+        return;
+    }
+
     NOVAMTKView *view = [
         [NOVAMTKView alloc]
         initWithFrame:UIScreen.mainScreen.bounds
@@ -842,6 +819,8 @@ static void UpdateOverlayVisibility(Menu *menu) {
         return;
     }
 
+    std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
+
     if (view.hidden) return;
 
     ImGui::SetCurrentContext(g_ctx);
@@ -890,7 +869,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
     // MENU WINDOW
     // =================================================
 
-    if (isMenuOpen) {
+    if (isMenuOpen.load()) {
         float winW = fminf(430.0f, screenW * 0.91f);
         float winH = fminf(620.0f, screenH * 0.82f);
 
@@ -935,7 +914,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
         ImVec2 windowSize =
             ImGui::GetWindowSize();
 
-        // Glossy header
         DrawPearlHeader(
             windowDraw,
             ImVec2(windowPos.x + 11.0f, windowPos.y + 4.0f),
@@ -944,14 +922,12 @@ static void UpdateOverlayVisibility(Menu *menu) {
             time
         );
 
-        // Header text
         ImGui::TextColored(
             Lighten(menuAccent, 0.22f),
             "NOVA"
         );
 
         ImGui::SameLine();
-
         ImGui::TextDisabled("/ PEARL INTERFACE");
 
         ImGui::SameLine(
@@ -967,23 +943,18 @@ static void UpdateOverlayVisibility(Menu *menu) {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // =================================================
         // NAVIGATION
-        // =================================================
 
-        float tabSpacing =
-            ImGui::GetStyle().ItemSpacing.x;
+        float tabSpacing = ImGui::GetStyle().ItemSpacing.x;
 
         float tabWidth =
             (ImGui::GetContentRegionAvail().x -
              tabSpacing * 2.0f) / 3.0f;
 
         TabButton("VISUALS", 0, tabWidth);
-
         ImGui::SameLine();
 
         TabButton("AIM", 1, tabWidth);
-
         ImGui::SameLine();
 
         TabButton("SETTINGS", 2, tabWidth);
@@ -992,9 +963,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
         ImGui::Separator();
         ImGui::Spacing();
 
-        // =================================================
-        // SCROLL CONTENT
-        // =================================================
+        // CONTENT
 
         ImGui::BeginChild(
             "PEARL_CONTENT",
@@ -1003,9 +972,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             ImGuiWindowFlags_NoScrollbar
         );
 
-        // =================================================
         // VISUALS
-        // =================================================
 
         if (selectedTab == 0) {
             SectionTitle(
@@ -1028,9 +995,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             );
         }
 
-        // =================================================
         // AIM
-        // =================================================
 
         else if (selectedTab == 1) {
             SectionTitle(
@@ -1039,6 +1004,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             );
 
             // AIMBOT CARD
+
             {
                 float cardHeight =
                     show_aimbot ? 150.0f : 76.0f;
@@ -1105,6 +1071,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             ImGui::Spacing();
 
             // SILENT AIM CARD
+
             {
                 float cardHeight =
                     show_silent ? 218.0f : 76.0f;
@@ -1174,7 +1141,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
                     ImGui::Spacing();
 
                     ImGui::Text("FOV COLOR");
-
                     ImGui::SameLine();
 
                     ColorSquare(
@@ -1187,9 +1153,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             }
         }
 
-        // =================================================
         // SETTINGS
-        // =================================================
 
         else if (selectedTab == 2) {
             SectionTitle(
@@ -1214,8 +1178,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
                 "BLUE"
             };
 
-            const int themeCount = 3;
-
             float spacing = 7.0f;
 
             float availableWidth =
@@ -1224,7 +1186,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             float themeWidth =
                 (availableWidth - spacing * 2.0f) / 3.0f;
 
-            for (int i = 0; i < themeCount; i++) {
+            for (int i = 0; i < 3; i++) {
                 if (i > 0) {
                     ImGui::SameLine(0.0f, spacing);
                 }
@@ -1277,7 +1239,8 @@ static void UpdateOverlayVisibility(Menu *menu) {
 
             ImGui::Spacing();
 
-            // Current theme preview strip
+            // THEME PREVIEW
+
             {
                 ImVec2 p = ImGui::GetCursorScreenPos();
 
@@ -1309,9 +1272,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             ImGui::Separator();
             ImGui::Spacing();
 
-            // =================================================
-            // SYSTEM DIAGNOSTICS
-            // =================================================
+            // DIAGNOSTICS
 
             ImGui::TextColored(
                 menuAccent,
@@ -1398,8 +1359,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
                     ImGui::TextDisabled(
                         "Renderer check completed."
                     );
-                }
-                else {
+                } else {
                     ImGui::TextDisabled(
                         "Press RUN UI CHECK to refresh status."
                     );
@@ -1408,7 +1368,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
         }
 
         ImGui::EndChild();
-
         ImGui::End();
     }
 
@@ -1416,26 +1375,20 @@ static void UpdateOverlayVisibility(Menu *menu) {
     // FOV OVERLAY
     // =================================================
 
-    // This is drawn even while the menu is closed.
     if (show_silent && show_fov) {
-        ImDrawList *bg =
-            ImGui::GetBackgroundDrawList();
+        ImDrawList *bg = ImGui::GetBackgroundDrawList();
 
         ImVec2 center(
             screenW * 0.5f,
             screenH * 0.5f
         );
 
-        float pulse =
-            0.5f + 0.5f * sinf(time * 2.0f);
+        float pulse = 0.5f + 0.5f * sinf(time * 2.0f);
 
         bg->AddCircle(
             center,
             fov_radius,
-            ColorU32(
-                fovColor,
-                0.78f + pulse * 0.18f
-            ),
+            ColorU32(fovColor, 0.78f + pulse * 0.18f),
             96,
             2.0f
         );
@@ -1485,8 +1438,11 @@ static void UpdateOverlayVisibility(Menu *menu) {
     // =================================================
 
     if (closePressed) {
-        isMenuOpen = false;
-        UpdateOverlayVisibility(self);
+        isMenuOpen.store(false);
+
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UpdateOverlayVisibility(self);
+        });
     }
 }
 
@@ -1546,42 +1502,55 @@ static void UpdateOverlayVisibility(Menu *menu) {
             if (
                 !sharedMenu.device ||
                 !sharedMenu.queue ||
-                !sharedMenu.view ||
                 !g_imgui ||
                 !g_metal
             ) {
+                NSLog(@"[NOVA] Menu initialization failed");
                 return;
             }
 
-            if (sharedMenu.view.superview != window) {
-                [sharedMenu.view removeFromSuperview];
+            UIView *menuView = sharedMenu.view;
 
-                sharedMenu.view.frame = window.bounds;
+            if (!menuView ||
+                ![menuView isKindOfClass:[MTKView class]]) {
+                NSLog(@"[NOVA] Metal view unavailable");
+                return;
+            }
 
-                sharedMenu.view.autoresizingMask =
+            if (menuView.superview != window) {
+                [menuView removeFromSuperview];
+
+                menuView.frame = window.bounds;
+
+                menuView.autoresizingMask =
                     UIViewAutoresizingFlexibleWidth |
                     UIViewAutoresizingFlexibleHeight;
 
-                [window addSubview:sharedMenu.view];
+                [window addSubview:menuView];
             }
 
-            isMenuOpen = !isMenuOpen;
+            bool newState = !isMenuOpen.load();
+            isMenuOpen.store(newState);
 
             sharedMenu.mtk.frame = window.bounds;
 
-            if (isMenuOpen) {
-                [window bringSubviewToFront:sharedMenu.view];
+            if (newState) {
+                [window bringSubviewToFront:menuView];
 
-                if (g_ctx) {
-                    ImGui::SetCurrentContext(g_ctx);
+                {
+                    std::lock_guard<std::recursive_mutex> lock(g_imguiMutex);
 
-                    ImGuiIO& io = ImGui::GetIO();
+                    if (g_ctx) {
+                        ImGui::SetCurrentContext(g_ctx);
 
-                    io.MouseDown[0] = false;
-                    io.MouseWheel = 0.0f;
+                        ImGuiIO& io = ImGui::GetIO();
 
-                    g_pendingWheel.store(0.0f);
-                    g_touchTracking = false;
+                        io.MouseDown[0] = false;
+                        io.MouseWheel = 0.0f;
+
+                        g_pendingWheel.store(0.0f);
+                        g_touchTracking = false;
+                    }
                 }
             }
 
