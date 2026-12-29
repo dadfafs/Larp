@@ -14,7 +14,7 @@ concurrency:
 jobs:
   build:
     name: Build iOS Package
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 30
 
     steps:
@@ -34,7 +34,7 @@ jobs:
           export THEOS=/opt/theos
 
           if [ ! -d "$THEOS" ]; then
-            sudo git clone --depth 1 --recursive \
+            sudo git clone --recursive \
               https://github.com/theos/theos.git "$THEOS"
           fi
 
@@ -65,10 +65,7 @@ jobs:
             -name "*.deb" \
           \) -exec cp {} build-output/ \;
 
-          if [ -z "$(find build-output -type f -print -quit)" ]; then
-            echo "ERROR: No build artifacts found"
-            exit 1
-          fi
+          test -n "$(find build-output -type f -print -quit)"
 
           ls -lah build-output
 
