@@ -1,3 +1,6 @@
+// ============================================================
+// Tweak.xm
+// ============================================================
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
@@ -111,6 +114,13 @@ static void check_unity(void) {
     if (base) {
         detected = YES;
 
+        // Бэкенд теперь реально сообщает меню, что движок найден —
+        // раньше это только логировалось, а Menu.mm вечно висел
+        // в состоянии "completed && !initialized".
+        g_EngineState.status = 1;
+        g_EngineState.initialized = YES;
+        g_EngineState.error[0] = '\0';
+
         LOG333(
             @"UnityFramework detected: 0x%llX",
             (unsigned long long)base
@@ -119,6 +129,7 @@ static void check_unity(void) {
         return;
     }
 
+    g_EngineState.attempted++;
     attempts++;
 
     if (attempts < 15) {
@@ -130,6 +141,15 @@ static void check_unity(void) {
             }
         );
     } else {
+        g_EngineState.failed++;
+
+        snprintf(
+            g_EngineState.error,
+            sizeof(g_EngineState.error),
+            "%s",
+            "UnityFramework was not detected after 15s"
+        );
+
         LOG333(@"UnityFramework was not detected");
     }
 }
@@ -143,7 +163,6 @@ static const char kMenuGestureKey = 0;
 static void install_menu_gesture(UIWindow *window) {
     if (!window) return;
 
-    // Avoid installing the same gesture twice.
     if (objc_getAssociatedObject(window, &kMenuGestureKey)) {
         return;
     }
@@ -153,11 +172,9 @@ static void install_menu_gesture(UIWindow *window) {
             initWithTarget:[Menu class]
                     action:@selector(showMenu:)];
 
-    // Three fingers, double tap.
     gesture.numberOfTouchesRequired = 3;
     gesture.numberOfTapsRequired = 2;
 
-    // Do not block normal game interaction.
     gesture.cancelsTouchesInView = NO;
     gesture.delaysTouchesBegan = NO;
     gesture.delaysTouchesEnded = NO;
@@ -289,7 +306,7 @@ static void RegisterHooks(void) {
             g_EngineState.error,
             sizeof(g_EngineState.error),
             "%s",
-            "Menu loaded; gameplay handlers are not installed"
+            "Menu loaded; waiting for UnityFramework"
         );
 
         %init();
