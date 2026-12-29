@@ -12,7 +12,9 @@
 #include <math.h>
 #include <string.h>
 
-// ---------- ENGINE STATE ----------
+// ============================================================
+// ENGINE STATE
+// ============================================================
 
 extern struct EngineState {
     NSInteger status;
@@ -23,7 +25,9 @@ extern struct EngineState {
     char error[512];
 } g_EngineState;
 
-// ---------- MENU STATE ----------
+// ============================================================
+// MENU STATE
+// ============================================================
 
 static bool show_wh = false;
 static bool show_aim = false;
@@ -34,7 +38,6 @@ static float fov_radius = 50.0f;
 static float aim_radius = 100.0f;
 
 static bool isMenuOpen = false;
-
 static int selectedTab = 0;
 
 static Menu *sharedMenu = nil;
@@ -43,98 +46,103 @@ static ImGuiContext *g_imguiContext = nullptr;
 static bool g_imguiInitialized = false;
 static bool g_metalInitialized = false;
 
-// ---------- COLORS ----------
+// ============================================================
+// COLORS
+// ============================================================
 
 static ImVec4 ColorPurple() {
-    return ImVec4(0.62f, 0.30f, 1.0f, 1.0f);
+    return ImVec4(0.62f, 0.34f, 1.0f, 1.0f);
 }
 
 static ImVec4 ColorText() {
-    return ImVec4(0.91f, 0.90f, 0.96f, 1.0f);
+    return ImVec4(0.94f, 0.93f, 0.98f, 1.0f);
 }
 
 static ImVec4 ColorMuted() {
-    return ImVec4(0.48f, 0.47f, 0.56f, 1.0f);
+    return ImVec4(0.48f, 0.48f, 0.57f, 1.0f);
 }
 
-// ---------- STYLE ----------
+// ============================================================
+// STYLE
+// ============================================================
 
 static void ApplyMenuStyle() {
-    ImGuiStyle& style = ImGui::GetStyle();
+    ImGuiStyle& s = ImGui::GetStyle();
 
-    style.WindowRounding = 16.0f;
-    style.ChildRounding = 12.0f;
-    style.FrameRounding = 7.0f;
-    style.PopupRounding = 8.0f;
-    style.ScrollbarRounding = 8.0f;
-    style.GrabRounding = 7.0f;
+    s.WindowRounding = 18.0f;
+    s.ChildRounding = 12.0f;
+    s.FrameRounding = 9.0f;
+    s.PopupRounding = 10.0f;
+    s.ScrollbarRounding = 8.0f;
+    s.GrabRounding = 9.0f;
 
-    style.WindowBorderSize = 1.0f;
-    style.FrameBorderSize = 0.0f;
+    s.WindowBorderSize = 1.0f;
+    s.FrameBorderSize = 0.0f;
 
-    style.WindowPadding = ImVec2(16.0f, 15.0f);
-    style.FramePadding = ImVec2(10.0f, 8.0f);
-    style.ItemSpacing = ImVec2(9.0f, 10.0f);
+    s.WindowPadding = ImVec2(18.0f, 17.0f);
+    s.FramePadding = ImVec2(11.0f, 9.0f);
+    s.ItemSpacing = ImVec2(10.0f, 12.0f);
+    s.ItemInnerSpacing = ImVec2(8.0f, 7.0f);
 
-    style.Colors[ImGuiCol_WindowBg] =
-        ImVec4(0.055f, 0.055f, 0.075f, 0.97f);
+    s.Colors[ImGuiCol_WindowBg] =
+        ImVec4(0.045f, 0.047f, 0.065f, 0.98f);
 
-    style.Colors[ImGuiCol_ChildBg] =
-        ImVec4(0.075f, 0.075f, 0.10f, 1.0f);
+    s.Colors[ImGuiCol_ChildBg] =
+        ImVec4(0.075f, 0.078f, 0.105f, 1.0f);
 
-    style.Colors[ImGuiCol_Border] =
-        ImVec4(0.32f, 0.19f, 0.48f, 0.65f);
+    s.Colors[ImGuiCol_Border] =
+        ImVec4(0.17f, 0.15f, 0.23f, 1.0f);
 
-    style.Colors[ImGuiCol_Text] = ColorText();
+    s.Colors[ImGuiCol_Text] = ColorText();
+    s.Colors[ImGuiCol_TextDisabled] = ColorMuted();
 
-    style.Colors[ImGuiCol_TextDisabled] = ColorMuted();
+    s.Colors[ImGuiCol_FrameBg] =
+        ImVec4(0.105f, 0.105f, 0.145f, 1.0f);
 
-    style.Colors[ImGuiCol_CheckMark] = ColorPurple();
+    s.Colors[ImGuiCol_FrameBgHovered] =
+        ImVec4(0.16f, 0.13f, 0.22f, 1.0f);
 
-    style.Colors[ImGuiCol_FrameBg] =
-        ImVec4(0.12f, 0.11f, 0.16f, 1.0f);
+    s.Colors[ImGuiCol_FrameBgActive] =
+        ImVec4(0.21f, 0.16f, 0.30f, 1.0f);
 
-    style.Colors[ImGuiCol_FrameBgHovered] =
-        ImVec4(0.20f, 0.15f, 0.28f, 1.0f);
+    s.Colors[ImGuiCol_CheckMark] = ColorPurple();
+    s.Colors[ImGuiCol_SliderGrab] = ColorPurple();
 
-    style.Colors[ImGuiCol_FrameBgActive] =
-        ImVec4(0.25f, 0.17f, 0.36f, 1.0f);
+    s.Colors[ImGuiCol_SliderGrabActive] =
+        ImVec4(0.78f, 0.57f, 1.0f, 1.0f);
 
-    style.Colors[ImGuiCol_SliderGrab] = ColorPurple();
+    s.Colors[ImGuiCol_Button] =
+        ImVec4(0.11f, 0.10f, 0.16f, 1.0f);
 
-    style.Colors[ImGuiCol_SliderGrabActive] =
-        ImVec4(0.78f, 0.54f, 1.0f, 1.0f);
+    s.Colors[ImGuiCol_ButtonHovered] =
+        ImVec4(0.20f, 0.15f, 0.29f, 1.0f);
 
-    style.Colors[ImGuiCol_Button] =
-        ImVec4(0.16f, 0.12f, 0.23f, 1.0f);
+    s.Colors[ImGuiCol_ButtonActive] =
+        ImVec4(0.30f, 0.20f, 0.43f, 1.0f);
 
-    style.Colors[ImGuiCol_ButtonHovered] =
-        ImVec4(0.30f, 0.18f, 0.45f, 1.0f);
+    s.Colors[ImGuiCol_Header] =
+        ImVec4(0.15f, 0.12f, 0.21f, 1.0f);
 
-    style.Colors[ImGuiCol_ButtonActive] =
-        ImVec4(0.40f, 0.22f, 0.60f, 1.0f);
+    s.Colors[ImGuiCol_HeaderHovered] =
+        ImVec4(0.23f, 0.17f, 0.32f, 1.0f);
 
-    style.Colors[ImGuiCol_Header] =
-        ImVec4(0.24f, 0.15f, 0.36f, 1.0f);
+    s.Colors[ImGuiCol_HeaderActive] =
+        ImVec4(0.30f, 0.20f, 0.43f, 1.0f);
 
-    style.Colors[ImGuiCol_HeaderHovered] =
-        ImVec4(0.34f, 0.20f, 0.49f, 1.0f);
-
-    style.Colors[ImGuiCol_HeaderActive] =
-        ImVec4(0.40f, 0.24f, 0.58f, 1.0f);
+    s.Colors[ImGuiCol_Separator] =
+        ImVec4(0.18f, 0.16f, 0.23f, 1.0f);
 }
 
-// ---------- HELPERS ----------
+// ============================================================
+// UI HELPERS
+// ============================================================
 
-static void DrawSectionTitle(const char *title) {
+static void DrawHeader() {
+    ImGui::TextColored(ColorPurple(), "NOVA");
+    ImGui::SameLine();
+    ImGui::TextDisabled("/ CONTROL");
+
     ImGui::Spacing();
-
-    ImGui::TextColored(
-        ColorPurple(),
-        "%s",
-        title
-    );
-
     ImGui::Separator();
     ImGui::Spacing();
 }
@@ -148,39 +156,177 @@ static void DrawToggle(
 
     ImGui::BeginGroup();
 
-    ImGui::Checkbox(label, value);
+    ImGui::TextUnformatted(label);
 
     if (description && description[0]) {
-        ImGui::SameLine();
-
-        ImGui::TextDisabled(
-            "%s",
-            description
-        );
+        ImGui::TextDisabled("%s", description);
     }
 
     ImGui::EndGroup();
 
+    ImGui::SameLine();
+
+    float right = ImGui::GetWindowContentRegionMax().x;
+    ImGui::SetCursorPosX(right - 32.0f);
+
+    ImGui::Checkbox("##toggle", value);
+
+    ImGui::Spacing();
+    ImGui::Separator();
+
     ImGui::PopID();
 }
 
-static void DrawStatus() {
+static void DrawTabs() {
+    const char *tabs[] = {
+        "VISUALS",
+        "AIM",
+        "SYSTEM"
+    };
+
+    const float spacing = ImGui::GetStyle().ItemSpacing.x;
+    const float width =
+        (ImGui::GetContentRegionAvail().x - spacing * 2.0f) / 3.0f;
+
+    for (int i = 0; i < 3; i++) {
+        if (i > 0) {
+            ImGui::SameLine();
+        }
+
+        // Состояние фиксируется до обработки нажатия.
+        const bool active = (selectedTab == i);
+
+        if (active) {
+            ImGui::PushStyleColor(
+                ImGuiCol_Button,
+                ColorPurple()
+            );
+
+            ImGui::PushStyleColor(
+                ImGuiCol_ButtonHovered,
+                ImVec4(0.70f, 0.43f, 1.0f, 1.0f)
+            );
+
+            ImGui::PushStyleColor(
+                ImGuiCol_ButtonActive,
+                ImVec4(0.52f, 0.27f, 0.85f, 1.0f)
+            );
+        }
+
+        const bool clicked = ImGui::Button(
+            tabs[i],
+            ImVec2(width, 37.0f)
+        );
+
+        if (active) {
+            ImGui::PopStyleColor(3);
+        }
+
+        if (clicked) {
+            selectedTab = i;
+        }
+    }
+
+    ImGui::Spacing();
+}
+
+// ============================================================
+// VISUALS TAB
+// ============================================================
+
+static void DrawVisualsTab() {
+    DrawToggle(
+        "Wallhack",
+        &show_wh,
+        "Visual option"
+    );
+}
+
+// ============================================================
+// AIM TAB
+// ============================================================
+
+static void DrawAimTab() {
+    DrawToggle(
+        "Aimbot",
+        &show_aim,
+        nullptr
+    );
+
+    if (!show_aim) {
+        ImGui::TextDisabled(
+            "Enable Aimbot to view aim settings."
+        );
+        return;
+    }
+
+    ImGui::Spacing();
+
+    ImGui::TextDisabled("AIM CONFIGURATION");
+
+    ImGui::SetNextItemWidth(-1.0f);
+
+    ImGui::SliderFloat(
+        "Aim radius",
+        &aim_radius,
+        10.0f,
+        200.0f,
+        "%.0f px"
+    );
+
+    DrawToggle(
+        "Silent Aim",
+        &show_silent,
+        nullptr
+    );
+
+    ImGui::Spacing();
+
+    ImGui::TextDisabled("FIELD OF VIEW");
+
+    ImGui::SetNextItemWidth(-1.0f);
+
+    ImGui::SliderFloat(
+        "FOV radius",
+        &fov_radius,
+        10.0f,
+        250.0f,
+        "%.0f px"
+    );
+
+    DrawToggle(
+        "Show FOV",
+        &show_fov,
+        nullptr
+    );
+}
+
+// ============================================================
+// SYSTEM TAB
+// ============================================================
+
+static void DrawSystemTab() {
+    ImGui::TextDisabled("INTERFACE");
+    ImGui::Text("ImGui + Metal");
+
     ImGui::Spacing();
     ImGui::Separator();
     ImGui::Spacing();
 
-    bool initialized = g_EngineState.initialized;
-    bool completed = g_EngineState.setupCompleted;
+    ImGui::TextDisabled("STATUS");
 
-    ImVec4 statusColor =
+    const bool initialized = g_EngineState.initialized;
+    const bool completed = g_EngineState.setupCompleted;
+
+    const ImVec4 statusColor =
         initialized
             ? ImVec4(0.30f, 0.90f, 0.55f, 1.0f)
-            : ImVec4(1.0f, 0.35f, 0.40f, 1.0f);
+            : ImVec4(1.0f, 0.55f, 0.40f, 1.0f);
 
     const char *statusText =
         initialized
             ? "INITIALIZED"
-            : (completed ? "UI ONLY / NOT INITIALIZED" : "WAITING");
+            : (completed ? "UI ONLY" : "WAITING");
 
     ImGui::TextColored(
         statusColor,
@@ -188,21 +334,28 @@ static void DrawStatus() {
         statusText
     );
 
-    ImGui::SameLine();
+    ImGui::Spacing();
 
     ImGui::TextDisabled(
         "Attempts: %d",
         g_EngineState.attempted
     );
 
+    ImGui::TextDisabled(
+        "Failed: %d",
+        g_EngineState.failed
+    );
+
     if (g_EngineState.failed > 0 ||
         (completed && !initialized)) {
 
         ImGui::Spacing();
+        ImGui::Separator();
+        ImGui::Spacing();
 
         ImGui::TextColored(
-            ImVec4(1.0f, 0.40f, 0.43f, 1.0f),
-            "Diagnostic information"
+            ImVec4(1.0f, 0.45f, 0.45f, 1.0f),
+            "DIAGNOSTICS"
         );
 
         ImGui::TextWrapped(
@@ -214,174 +367,9 @@ static void DrawStatus() {
     }
 }
 
-// ---------- MENU CONTENT ----------
-
-static void DrawHeader() {
-    ImGui::TextColored(
-        ColorPurple(),
-        "NOVA"
-    );
-
-    ImGui::SameLine();
-
-    ImGui::TextDisabled(
-        "/ GAME CONTROL PANEL"
-    );
-
-    ImGui::Spacing();
-
-    ImGui::Text(
-        "Private interface"
-    );
-
-    ImGui::SameLine();
-
-    ImGui::SetCursorPosX(
-        ImGui::GetWindowWidth() - 85.0f
-    );
-
-    ImGui::TextColored(
-        ImVec4(0.35f, 0.90f, 0.60f, 1.0f),
-        "● ONLINE"
-    );
-
-    ImGui::Separator();
-    ImGui::Spacing();
-}
-
-static void DrawTabs() {
-    const float width =
-        (ImGui::GetContentRegionAvail().x - 16.0f) / 3.0f;
-
-    const char *tabs[] = {
-        "VISUALS",
-        "AIM",
-        "SYSTEM"
-    };
-
-    for (int i = 0; i < 3; i++) {
-        if (i > 0) {
-            ImGui::SameLine();
-        }
-
-        if (selectedTab == i) {
-            ImGui::PushStyleColor(
-                ImGuiCol_Button,
-                ColorPurple()
-            );
-        }
-
-        if (ImGui::Button(
-            tabs[i],
-            ImVec2(width, 34.0f)
-        )) {
-            selectedTab = i;
-        }
-
-        if (selectedTab == i) {
-            ImGui::PopStyleColor();
-        }
-    }
-
-    ImGui::Spacing();
-}
-
-static void DrawVisualsTab() {
-    DrawSectionTitle("VISUAL SETTINGS");
-
-    DrawToggle(
-        "Wallhack",
-        &show_wh,
-        "Visual toggle"
-    );
-
-    ImGui::Spacing();
-
-    DrawSectionTitle("DISPLAY");
-
-    ImGui::TextDisabled(
-        "Overlay preview"
-    );
-
-    ImGui::TextWrapped(
-        "Visual indicators are interface settings. "
-        "They do not install game hooks."
-    );
-}
-
-static void DrawAimTab() {
-    DrawSectionTitle("AIM SETTINGS");
-
-    DrawToggle(
-        "Aimbot",
-        &show_aim,
-        nullptr
-    );
-
-    if (show_aim) {
-        ImGui::Spacing();
-
-        ImGui::SetNextItemWidth(-1);
-
-        ImGui::SliderFloat(
-            "Aim radius",
-            &aim_radius,
-            10.0f,
-            200.0f,
-            "%.0f px"
-        );
-
-        DrawToggle(
-            "Silent Aim",
-            &show_silent,
-            nullptr
-        );
-
-        ImGui::Spacing();
-
-        ImGui::SetNextItemWidth(-1);
-
-        ImGui::SliderFloat(
-            "FOV radius",
-            &fov_radius,
-            10.0f,
-            250.0f,
-            "%.0f px"
-        );
-
-        DrawToggle(
-            "Show FOV",
-            &show_fov,
-            nullptr
-        );
-    } else {
-        ImGui::TextDisabled(
-            "Enable Aimbot to view aim settings."
-        );
-    }
-}
-
-static void DrawSystemTab() {
-    DrawSectionTitle("SYSTEM STATUS");
-
-    ImGui::Text(
-        "Interface: ImGui + Metal"
-    );
-
-    ImGui::Text(
-        "Renderer: iOS Metal"
-    );
-
-    ImGui::Text(
-        "Input: Touch"
-    );
-
-    ImGui::Spacing();
-
-    DrawStatus();
-}
-
-// ---------- METAL VIEW ----------
+// ============================================================
+// METAL VIEW
+// ============================================================
 
 @interface ImGuiMetalView : MTKView
 @end
@@ -392,7 +380,9 @@ static void DrawSystemTab() {
            withEvent:(UIEvent *)event {
     [super touchesBegan:touches withEvent:event];
 
-    if (!g_imguiInitialized || !g_imguiContext) return;
+    if (!g_imguiInitialized || !g_imguiContext) {
+        return;
+    }
 
     ImGui::SetCurrentContext(g_imguiContext);
 
@@ -415,7 +405,9 @@ static void DrawSystemTab() {
            withEvent:(UIEvent *)event {
     [super touchesMoved:touches withEvent:event];
 
-    if (!g_imguiInitialized || !g_imguiContext) return;
+    if (!g_imguiInitialized || !g_imguiContext) {
+        return;
+    }
 
     ImGui::SetCurrentContext(g_imguiContext);
 
@@ -436,7 +428,9 @@ static void DrawSystemTab() {
            withEvent:(UIEvent *)event {
     [super touchesEnded:touches withEvent:event];
 
-    if (!g_imguiInitialized || !g_imguiContext) return;
+    if (!g_imguiInitialized || !g_imguiContext) {
+        return;
+    }
 
     ImGui::SetCurrentContext(g_imguiContext);
 
@@ -448,7 +442,9 @@ static void DrawSystemTab() {
                withEvent:(UIEvent *)event {
     [super touchesCancelled:touches withEvent:event];
 
-    if (!g_imguiInitialized || !g_imguiContext) return;
+    if (!g_imguiInitialized || !g_imguiContext) {
+        return;
+    }
 
     ImGui::SetCurrentContext(g_imguiContext);
 
@@ -458,7 +454,9 @@ static void DrawSystemTab() {
 
 @end
 
-// ---------- MENU CLASS ----------
+// ============================================================
+// MENU CLASS
+// ============================================================
 
 @interface Menu () <MTKViewDelegate>
 
@@ -469,6 +467,10 @@ static void DrawSystemTab() {
 @end
 
 @implementation Menu
+
+// ------------------------------------------------------------
+// SHOW / HIDE
+// ------------------------------------------------------------
 
 + (void)showMenu:(id)sender {
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -506,10 +508,7 @@ static void DrawSystemTab() {
         }
 
         if (!window) {
-            NSArray *windows =
-                UIApplication.sharedApplication.windows;
-
-            window = windows.firstObject;
+            window = UIApplication.sharedApplication.windows.firstObject;
         }
 
         if (!window) return;
@@ -527,6 +526,7 @@ static void DrawSystemTab() {
             [sharedMenu.view removeFromSuperview];
 
             sharedMenu.view.frame = window.bounds;
+
             sharedMenu.view.autoresizingMask =
                 UIViewAutoresizingFlexibleWidth |
                 UIViewAutoresizingFlexibleHeight;
@@ -544,56 +544,66 @@ static void DrawSystemTab() {
     });
 }
 
+// ------------------------------------------------------------
+// INIT
+// ------------------------------------------------------------
+
 - (instancetype)init {
     self = [super init];
 
-    if (self) {
-        _device = MTLCreateSystemDefaultDevice();
+    if (!self) {
+        return nil;
+    }
 
-        if (!_device) {
-            NSLog(@"[Menu] Metal device unavailable");
-            return self;
-        }
+    _device = MTLCreateSystemDefaultDevice();
 
-        _commandQueue = [_device newCommandQueue];
+    if (!_device) {
+        NSLog(@"[Menu] Metal device unavailable");
+        return self;
+    }
 
-        if (!_commandQueue) {
-            NSLog(@"[Menu] Metal command queue unavailable");
-            return self;
-        }
+    _commandQueue = [_device newCommandQueue];
+
+    if (!_commandQueue) {
+        NSLog(@"[Menu] Metal command queue unavailable");
+        return self;
+    }
+
+    if (!g_imguiContext) {
+        IMGUI_CHECKVERSION();
+
+        g_imguiContext = ImGui::CreateContext();
 
         if (!g_imguiContext) {
-            IMGUI_CHECKVERSION();
-
-            g_imguiContext = ImGui::CreateContext();
-
-            if (!g_imguiContext) {
-                NSLog(@"[Menu] ImGui context creation failed");
-                return self;
-            }
-
-            ImGui::SetCurrentContext(g_imguiContext);
-
-            ImGui::StyleColorsDark();
-            ApplyMenuStyle();
-
-            g_imguiInitialized = true;
+            NSLog(@"[Menu] ImGui context creation failed");
+            return self;
         }
 
         ImGui::SetCurrentContext(g_imguiContext);
 
-        if (!g_metalInitialized) {
-            g_metalInitialized =
-                ImGui_ImplMetal_Init(_device);
+        ImGui::StyleColorsDark();
+        ApplyMenuStyle();
 
-            if (!g_metalInitialized) {
-                NSLog(@"[Menu] Metal backend initialization failed");
-            }
+        g_imguiInitialized = true;
+    }
+
+    ImGui::SetCurrentContext(g_imguiContext);
+
+    if (!g_metalInitialized) {
+        g_metalInitialized =
+            ImGui_ImplMetal_Init(_device);
+
+        if (!g_metalInitialized) {
+            NSLog(@"[Menu] Metal backend initialization failed");
         }
     }
 
     return self;
 }
+
+// ------------------------------------------------------------
+// VIEW
+// ------------------------------------------------------------
 
 - (void)loadView {
     CGRect frame = UIScreen.mainScreen.bounds;
@@ -604,6 +614,7 @@ static void DrawSystemTab() {
                    device:self.device];
 
     self.metalView.backgroundColor = UIColor.clearColor;
+
     self.metalView.clearColor =
         MTLClearColorMake(0.0, 0.0, 0.0, 0.0);
 
@@ -634,9 +645,15 @@ static void DrawSystemTab() {
     self.metalView.frame = self.view.bounds;
 }
 
+// ------------------------------------------------------------
+// DRAWABLE SIZE
+// ------------------------------------------------------------
+
 - (void)mtkView:(MTKView *)view
 drawableSizeWillChange:(CGSize)size {
-    if (!g_imguiInitialized || !g_imguiContext) return;
+    if (!g_imguiInitialized || !g_imguiContext) {
+        return;
+    }
 
     ImGui::SetCurrentContext(g_imguiContext);
 
@@ -652,6 +669,10 @@ drawableSizeWillChange:(CGSize)size {
         (float)view.contentScaleFactor
     );
 }
+
+// ------------------------------------------------------------
+// RENDER
+// ------------------------------------------------------------
 
 - (void)drawInMTKView:(MTKView *)view {
     @autoreleasepool {
@@ -671,12 +692,16 @@ drawableSizeWillChange:(CGSize)size {
         id<CAMetalDrawable> drawable =
             view.currentDrawable;
 
-        if (!renderPass || !drawable) return;
+        if (!renderPass || !drawable) {
+            return;
+        }
 
         id<MTLCommandBuffer> commandBuffer =
             [self.commandQueue commandBuffer];
 
-        if (!commandBuffer) return;
+        if (!commandBuffer) {
+            return;
+        }
 
         ImGui_ImplMetal_NewFrame(renderPass);
 
@@ -696,33 +721,21 @@ drawableSizeWillChange:(CGSize)size {
 
         ImGui::NewFrame();
 
-        // ---------- BACKGROUND ----------
-
         ImDrawList *background =
             ImGui::GetBackgroundDrawList();
 
-        float time = (float)ImGui::GetTime();
-
-        for (int i = 0; i < 4; i++) {
-            float x =
-                fmodf(time * (20.0f + i * 8.0f) +
-                      i * 95.0f,
-                      io.DisplaySize.x + 100.0f);
-
-            background->AddCircleFilled(
-                ImVec2(x, 60.0f + i * 90.0f),
-                2.0f + i,
-                IM_COL32(160, 90, 255, 45)
-            );
-        }
-
-        // ---------- MAIN WINDOW ----------
+        // ----------------------------------------------------
+        // WINDOW SIZE
+        // ----------------------------------------------------
 
         float width =
-            fminf(350.0f, io.DisplaySize.x - 24.0f);
+            fminf(340.0f, io.DisplaySize.x - 24.0f);
 
         float height =
-            fminf(440.0f, io.DisplaySize.y - 30.0f);
+            fminf(390.0f, io.DisplaySize.y - 30.0f);
+
+        if (width < 250.0f) width = 250.0f;
+        if (height < 250.0f) height = 250.0f;
 
         ImGui::SetNextWindowSize(
             ImVec2(width, height),
@@ -739,7 +752,7 @@ drawableSizeWillChange:(CGSize)size {
 
         ImGui::PushStyleVar(
             ImGuiStyleVar_WindowRounding,
-            16.0f
+            18.0f
         );
 
         ImGui::PushStyleVar(
@@ -767,17 +780,13 @@ drawableSizeWillChange:(CGSize)size {
             DrawSystemTab();
         }
 
-        ImGui::Spacing();
-
-        ImGui::TextDisabled(
-            "NOVA  |  LOCAL UI BUILD"
-        );
-
         ImGui::End();
 
         ImGui::PopStyleVar(2);
 
-        // ---------- FOV PREVIEW ----------
+        // ----------------------------------------------------
+        // FOV PREVIEW
+        // ----------------------------------------------------
 
         if (show_aim && show_fov) {
             background->AddCircle(
@@ -818,7 +827,9 @@ drawableSizeWillChange:(CGSize)size {
 
 @end
 
-// ---------- PUBLIC ENTRY POINT ----------
+// ============================================================
+// PUBLIC ENTRY POINT
+// ============================================================
 
 void setupMenu(void) {
     [Menu showMenu:nil];
