@@ -49,7 +49,7 @@ static ImGuiContext *g_ctx = nullptr;
 static bool g_imgui = false;
 static bool g_metal = false;
 
-// Touch scrolling
+// Touch state
 static CGPoint g_previousTouchPoint = CGPointZero;
 static bool g_touchTracking = false;
 static float g_pendingWheel = 0.0f;
@@ -105,7 +105,13 @@ static ImVec4 DesignAccent(int design) {
 static void ApplyDesign(int design) {
     ImGuiStyle& s = ImGui::GetStyle();
 
-    ImVec4 accent = menuAccent;
+    if (design < kDesignNova || design > kDesignNeonMetal) {
+        design = kDesignNova;
+    }
+
+    // Every theme starts with its own accent.
+    ImVec4 accent = DesignAccent(design);
+    menuAccent = accent;
 
     s.AntiAliasedLines = true;
     s.AntiAliasedFill = true;
@@ -205,9 +211,6 @@ static void ApplyDesign(int design) {
 
         s.Colors[ImGuiCol_ChildBg] =
             ImVec4(0.035f, 0.060f, 0.070f, 0.99f);
-
-        s.Colors[ImGuiCol_Border] =
-            ImVec4(0.10f, 0.55f, 0.52f, 0.65f);
     }
 
     s.Colors[ImGuiCol_Border] =
@@ -275,7 +278,7 @@ static bool ColorSquare(const char *id, ImVec4 *color) {
 }
 
 // =====================================================
-// NOVA HEADER
+// NOVA HEADER GRAPHICS
 // =====================================================
 
 static void DrawWave(
@@ -647,7 +650,6 @@ static void DrawNeonMetalHeader(
     ImVec4 cyan = ImVec4(0.10f, 0.95f, 0.85f, 1.0f);
     ImVec4 blue = ImVec4(0.12f, 0.55f, 1.0f, 1.0f);
 
-    // Dark metallic background
     draw->AddRectFilled(
         pos,
         ImVec2(pos.x + width, pos.y + height),
@@ -655,7 +657,6 @@ static void DrawNeonMetalHeader(
         5.0f
     );
 
-    // Fine metallic horizontal lines
     for (int i = 0; i < 5; i++) {
         float y = pos.y + height * i / 4.0f;
 
@@ -667,7 +668,6 @@ static void DrawNeonMetalHeader(
         );
     }
 
-    // Angled metallic details
     for (int i = 0; i < 7; i++) {
         float x = pos.x + 18.0f + i * 29.0f;
 
@@ -679,7 +679,6 @@ static void DrawNeonMetalHeader(
         );
     }
 
-    // Moving neon beam
     float sweep = 0.5f + 0.5f * sinf(time * 0.85f);
     float sx = pos.x + width * sweep;
 
@@ -702,7 +701,6 @@ static void DrawNeonMetalHeader(
         1.4f
     );
 
-    // Left neon indicator
     float pulse = 0.55f + 0.45f * sinf(time * 2.5f);
 
     draw->AddCircleFilled(
@@ -719,7 +717,6 @@ static void DrawNeonMetalHeader(
         1.0f
     );
 
-    // Right futuristic reactor
     ImVec2 center(
         pos.x + width - 27.0f,
         pos.y + height * 0.5f
@@ -760,7 +757,6 @@ static void DrawNeonMetalHeader(
         ColorU32(ImVec4(1, 1, 1, 1))
     );
 
-    // Small status bars
     for (int i = 0; i < 4; i++) {
         float barPulse =
             0.3f + 0.7f *
@@ -779,7 +775,6 @@ static void DrawNeonMetalHeader(
         );
     }
 
-    // Thin frame
     draw->AddRect(
         pos,
         ImVec2(pos.x + width, pos.y + height),
@@ -834,11 +829,7 @@ static void TabButton(
     bool active = selectedTab == index;
 
     if (active) {
-        ImGui::PushStyleColor(
-            ImGuiCol_Button,
-            menuAccent
-        );
-
+        ImGui::PushStyleColor(ImGuiCol_Button, menuAccent);
         ImGui::PushStyleColor(
             ImGuiCol_Text,
             ImVec4(1, 1, 1, 1)
@@ -978,8 +969,15 @@ static void FeatureCard(
         point.y - g_previousTouchPoint.y
     );
 
+    // Positive wheel scrolls the ImGui content upward.
+    // UIKit Y decreases when the finger moves upward.
+    // Therefore an upward finger swipe produces positive wheel input.
     if (fabsf(deltaY) > 0.5f) {
         g_pendingWheel += -deltaY / 45.0f;
+
+        // Prevent an excessively large accumulated jump.
+        if (g_pendingWheel > 4.0f) g_pendingWheel = 4.0f;
+        if (g_pendingWheel < -4.0f) g_pendingWheel = -4.0f;
     }
 
     g_previousTouchPoint = point;
@@ -1165,7 +1163,7 @@ static void FeatureCard(
 
     io.DeltaTime = 1.0f / 60.0f;
 
-    // Finger scrolling
+    // Touch scrolling: consume accumulated movement once per frame.
     io.MouseWheel = g_pendingWheel;
     g_pendingWheel = 0.0f;
 
@@ -1612,6 +1610,7 @@ static void FeatureCard(
             designPickerOpen = !designPickerOpen;
         }
 
+        // Four regular buttons, no sliders or nested cards.
         if (designPickerOpen) {
             ImGui::Spacing();
 
@@ -1622,76 +1621,67 @@ static void FeatureCard(
                 "NEON METAL"
             };
 
-            const char *subtitles[] = {
-                "NEURAL",
-                "STEALTH",
-                "COSMIC",
-                "TITANIUM"
-            };
+            const float spacing = 8.0f;
 
-            float spacing = 5.0f;
+            float availableWidth =
+                ImGui::GetContentRegionAvail().x;
 
             float cardWidth =
-                (ImGui::GetContentRegionAvail().x -
-                 spacing * 3.0f) / 4.0f;
+                (availableWidth - spacing) * 0.5f;
+
+            const float cardHeight = 43.0f;
 
             for (int i = 0; i < 4; i++) {
-                if (i > 0) {
-                    ImGui::SameLine(0, spacing);
+                if (i == 1 || i == 3) {
+                    ImGui::SameLine(0.0f, spacing);
                 }
 
                 bool active = selectedDesign == i;
+                ImVec4 accent = DesignAccent(i);
+
+                ImGui::PushID(i);
 
                 ImGui::PushStyleColor(
-                    ImGuiCol_ChildBg,
+                    ImGuiCol_Button,
                     active
-                        ? Darken(DesignAccent(i), 0.35f)
-                        : ImVec4(0.065f, 0.075f, 0.11f, 1.0f)
+                        ? Darken(accent, 0.65f)
+                        : ImVec4(0.065f, 0.080f, 0.105f, 1.0f)
                 );
-
-                ImGui::BeginChild(
-                    names[i],
-                    ImVec2(cardWidth, 62.0f),
-                    true
-                );
-
-                ImGui::SetCursorPosY(8.0f);
 
                 ImGui::PushStyleColor(
-                    ImGuiCol_Text,
-                    active
-                        ? ImVec4(1, 1, 1, 1)
-                        : DesignAccent(i)
+                    ImGuiCol_ButtonHovered,
+                    Darken(accent, 0.35f)
                 );
 
-                if (ImGui::Selectable(
+                ImGui::PushStyleColor(
+                    ImGuiCol_ButtonActive,
+                    accent
+                );
+
+                ImGui::PushStyleColor(
+                    ImGuiCol_Border,
+                    active
+                        ? accent
+                        : ImVec4(0.18f, 0.22f, 0.28f, 0.8f)
+                );
+
+                ImGui::PushStyleVar(
+                    ImGuiStyleVar_FrameBorderSize,
+                    active ? 1.2f : 0.5f
+                );
+
+                if (ImGui::Button(
                     names[i],
-                    active,
-                    ImGuiSelectableFlags_None,
-                    ImVec2(-1.0f, 26.0f)
+                    ImVec2(cardWidth, cardHeight)
                 )) {
                     selectedDesign = i;
-
-                    // Set a suitable default accent for the theme.
-                    menuAccent = DesignAccent(i);
-
                     ApplyDesign(selectedDesign);
-
                     designPickerOpen = false;
                 }
 
-                ImGui::PopStyleColor();
-
-                ImGui::SetCursorPosX(5.0f);
-
-                ImGui::TextDisabled(
-                    "%s",
-                    subtitles[i]
-                );
-
-                ImGui::EndChild();
-
-                ImGui::PopStyleColor();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor(4);
+                ImGui::PopID();
             }
         }
 
@@ -1713,7 +1703,38 @@ static void FeatureCard(
             "Accent spectrum",
             &menuAccent
         )) {
+            // Re-apply the selected design while preserving
+            // the accent chosen by the user.
+            ImVec4 customAccent = menuAccent;
+
             ApplyDesign(selectedDesign);
+
+            menuAccent = customAccent;
+
+            ImGuiStyle& style = ImGui::GetStyle();
+
+            style.Colors[ImGuiCol_CheckMark] = customAccent;
+            style.Colors[ImGuiCol_SliderGrab] = customAccent;
+            style.Colors[ImGuiCol_SliderGrabActive] =
+                Lighten(customAccent, 0.20f);
+
+            style.Colors[ImGuiCol_Button] =
+                Darken(customAccent, 0.42f);
+
+            style.Colors[ImGuiCol_ButtonHovered] =
+                Darken(customAccent, 0.25f);
+
+            style.Colors[ImGuiCol_ButtonActive] =
+                customAccent;
+
+            style.Colors[ImGuiCol_Header] =
+                Darken(customAccent, 0.38f);
+
+            style.Colors[ImGuiCol_HeaderHovered] =
+                Darken(customAccent, 0.20f);
+
+            style.Colors[ImGuiCol_HeaderActive] =
+                customAccent;
         }
 
         ImGui::Spacing();
