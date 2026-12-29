@@ -1,32 +1,81 @@
 name: Build Dylib
 
-on: [push, workflow_dispatch]
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-dylib-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-15
+    name: Build iOS Package
+    runs-on: macos-14
     timeout-minutes: 30
+
     steps:
-      - name: Checkout code
+      - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          brew install ldid make perl
 
       - name: Install Theos
         run: |
+          set -euo pipefail
           export THEOS=/opt/theos
-          sudo git clone --recursive https://github.com/theos/theos.git $THEOS
-          sudo chown -R $(id -u):$(id -g) $THEOS
 
-      - name: Install ldid
+          if [ ! -d "$THEOS" ]; then
+            sudo git clone --depth 1 --recursive \
+              https://github.com/theos/theos.git "$THEOS"
+          fi
+
+          sudo chown -R "$(id -u):$(id -g)" "$THEOS"
+          echo "THEOS=$THEOS" >> "$GITHUB_ENV"
+
+      - name: Verify environment
         run: |
-          brew install ldid
+          set -euo pipefail
+          test -f Makefile
+          command -v make
+          command -v ldid
+          test -d "$THEOS"
 
       - name: Build
         run: |
-          export THEOS=/opt/theos
-          make package
+          set -euo pipefail
+          make clean
+          make package FINALPACKAGE=1
 
-      - name: Upload Dylib
+      - name: Collect artifacts
+        run: |
+          set -euo pipefail
+          mkdir -p build-output
+
+          find .theos -type f \( \
+            -name "*.dylib" -o \
+            -name "*.deb" \
+          \) -exec cp {} build-output/ \;
+
+          if [ -z "$(find build-output -type f -print -quit)" ]; then
+            echo "ERROR: No build artifacts found"
+            exit 1
+          fi
+
+          ls -lah build-output
+
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: compiled-dylib
-          path: .theos/obj/debug/*.dylib
+          path: build-output/*
+          if-no-files-found: error
+          retention-days: 7
