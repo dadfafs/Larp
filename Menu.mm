@@ -67,7 +67,7 @@ static ImU32 ColorU32(ImVec4 c, float alpha = 1.0f) {
 // DESIGNS
 // =====================================================
 
-enum { kPatternNone, kPatternImage, kPatternGrid, kPatternLines, kPatternGradient };
+enum { kPatternNone, kPatternImage, kPatternGrid, kPatternLines, kPatternGradient, kPatternFlow };
 
 struct Design {
     const char *name;
@@ -82,6 +82,7 @@ static const Design kDesigns[] = {
     { "Neon",     IM_COL32(0,229,255,255),   IM_COL32(6,9,18,252),      IM_COL32(12,19,34,230),    IM_COL32(225,250,255,255), IM_COL32(105,145,165,255), kPatternGrid },
     { "Terminal", IM_COL32(64,230,110,255),  IM_COL32(3,10,5,252),      IM_COL32(7,22,11,230),     IM_COL32(200,255,212,255), IM_COL32(90,150,105,255),  kPatternLines },
     { "Sunset",   IM_COL32(255,132,96,255),  IM_COL32(34,14,34,255),    IM_COL32(48,22,42,215),    IM_COL32(255,240,232,255), IM_COL32(205,160,160,255), kPatternGradient },
+    { "Neon Flow", IM_COL32(255,60,200,255), IM_COL32(8,6,18,252), IM_COL32(14,10,28,205),    IM_COL32(248,244,255,255), IM_COL32(165,155,200,255), kPatternFlow },
     { "Mint",     IM_COL32(92,214,180,255),  IM_COL32(14,28,29,252),    IM_COL32(22,42,42,255),    IM_COL32(232,250,245,255), IM_COL32(128,170,162,255), kPatternNone },
 };
 static const int kDesignCount = (int)(sizeof(kDesigns) / sizeof(kDesigns[0]));
@@ -138,6 +139,67 @@ static void ApplyDesign(int index) {
     wallhackColor = skeletonColor = fovColor = Col(d.accent);
 }
 
+// Переливающийся цвет: offset сдвигает оттенок по кругу.
+static ImVec4 Flow(float offset, float alpha = 1.0f) {
+    float hue = fmodf((float)ImGui::GetTime() * 0.12f + offset, 1.0f);
+    float r, g, b;
+    ImGui::ColorConvertHSVtoRGB(hue, 0.75f, 1.0f, r, g, b);
+    return ImVec4(r, g, b, alpha);
+}
+
+// Вызывается каждый кадр: плавно меняет цвета в дизайне Neon Flow.
+static void AnimateDesign() {
+    if (kDesigns[g_design].pattern != kPatternFlow) return;
+
+    ImVec4 *c = ImGui::GetStyle().Colors;
+    c[ImGuiCol_Border] = Flow(0.0f, 0.55f);
+    c[ImGuiCol_Separator] = Flow(0.0f, 0.40f);
+    c[ImGuiCol_CheckMark] = c[ImGuiCol_SliderGrabActive] = Flow(0.0f);
+    c[ImGuiCol_CheckboxSelectedBg] = Flow(0.0f, 0.25f);
+    c[ImGuiCol_SliderGrab] = Flow(0.0f, 0.90f);
+    c[ImGuiCol_Button] = c[ImGuiCol_FrameBg] = Flow(0.08f, 0.14f);
+    c[ImGuiCol_ButtonHovered] = c[ImGuiCol_FrameBgHovered] = Flow(0.08f, 0.26f);
+    c[ImGuiCol_ButtonActive] = c[ImGuiCol_FrameBgActive] = Flow(0.08f, 0.45f);
+    c[ImGuiCol_ScrollbarGrab] = Flow(0.0f, 0.55f);
+
+    wallhackColor = skeletonColor = fovColor = Flow(0.0f);
+}
+
+// Мягкие цветные пятна и бегущая неоновая рамка.
+static void DrawFlow(ImDrawList *draw, ImVec2 a, ImVec2 b) {
+    float t = (float)ImGui::GetTime();
+    float w = b.x - a.x, h = b.y - a.y;
+
+    for (int i = 0; i < 3; i++) {
+        ImVec2 center(
+            a.x + w * (0.5f + 0.38f * sinf(t * 0.45f + i * 2.1f)),
+            a.y + h * (0.5f + 0.40f * cosf(t * 0.33f + i * 1.7f)));
+        for (int ring = 10; ring >= 1; ring--) {
+            draw->AddCircleFilled(center, w * 0.055f * ring,
+                ImGui::GetColorU32(Flow(i / 3.0f, 0.022f)), 48);
+        }
+    }
+
+    // Периметр из коротких отрезков, у каждого свой оттенок.
+    const int parts = 96;
+    float total = 2.0f * (w + h);
+    auto point = [&](float d) {
+        if (d < w) return ImVec2(a.x + d, a.y);
+        d -= w;
+        if (d < h) return ImVec2(b.x, a.y + d);
+        d -= h;
+        if (d < w) return ImVec2(b.x - d, b.y);
+        return ImVec2(a.x, b.y - (d - w));
+    };
+    for (int i = 0; i < parts; i++) {
+        ImVec2 p0 = point(total * i / parts);
+        ImVec2 p1 = point(total * (i + 1) / parts);
+        float offset = (float)i / parts;
+        draw->AddLine(p0, p1, ImGui::GetColorU32(Flow(offset, 0.22f)), 9.0f);
+        draw->AddLine(p0, p1, ImGui::GetColorU32(Flow(offset)), 2.5f);
+    }
+}
+
 // Картинка заполняет всю область без растяжения (лишнее обрезается).
 static void DrawImageCover(ImDrawList *draw, ImVec2 a, ImVec2 b, float rounding) {
     float w = b.x - a.x, h = b.y - a.y;
@@ -180,7 +242,11 @@ static void DrawBackground() {
     } else if (d.pattern == kPatternLines) {
         for (float y = a.y + 4; y < b.y; y += 5) draw->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), IM_COL32(64, 230, 110, 14));
     }
-    draw->AddRect(a, b, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+    if (d.pattern == kPatternFlow) {
+        DrawFlow(draw, a, b);
+    } else {
+        draw->AddRect(a, b, ImGui::GetColorU32(ImGuiCol_Border), 2.0f);
+    }
 }
 
 // =====================================================
@@ -236,7 +302,7 @@ static void DesignWindow(float screenW, float screenH) {
         ImVec2 min = ImGui::GetItemRectMin();
         float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - 16.0f;
         ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(right - 16.0f, min.y + 7.0f), ImVec2(right, min.y + 23.0f), kDesigns[i].accent);
+            ImVec2(right - 16.0f, min.y + 7.0f), ImVec2(right, min.y + 23.0f), kDesigns[i].pattern == kPatternFlow ? ImGui::GetColorU32(Flow(0.0f)) : kDesigns[i].accent);
     }
 
     ImGui::Separator();
@@ -273,8 +339,12 @@ static bool DrawMenuWindow(float screenW, float screenH) {
     for (int i = 0; i < 3; i++) {
         if (i > 0) ImGui::SameLine();
         bool active = (selectedTab == i);
-        ImGui::PushStyleColor(ImGuiCol_Button,
-            Col(active ? kDesigns[g_design].accent : kDesigns[g_design].card, active ? 0.42f : -1.0f));
+        ImVec4 tabColor = Col(kDesigns[g_design].card);
+        if (active) {
+            tabColor = ImGui::GetStyle().Colors[ImGuiCol_CheckMark];
+            tabColor.w = 0.42f;
+        }
+        ImGui::PushStyleColor(ImGuiCol_Button, tabColor);
         if (ImGui::Button(tabs[i], ImVec2(tabW, 36.0f))) selectedTab = i;
         ImGui::PopStyleColor();
     }
@@ -804,6 +874,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
     io.MouseWheel = g_pendingWheel.exchange(0.0f);
 
     ImGui::NewFrame();
+    AnimateDesign();
 
     float time = (float)ImGui::GetTime();
 
@@ -829,32 +900,12 @@ static void UpdateOverlayVisibility(Menu *menu) {
             screenH * 0.5f
         );
 
-        float pulse =
-            0.5f + 0.5f * sinf(time * 2.0f);
-
         bg->AddCircle(
             center,
             fov_radius,
-            ColorU32(
-                fovColor,
-                0.78f + pulse * 0.18f
-            ),
-            96,
+            ColorU32(fovColor),
+            128,
             2.0f
-        );
-
-        bg->AddCircle(
-            center,
-            fov_radius + 3.0f + pulse * 2.0f,
-            ColorU32(fovColor, 0.14f),
-            96,
-            1.0f
-        );
-
-        bg->AddCircleFilled(
-            center,
-            2.0f,
-            ColorU32(fovColor)
         );
     }
 
