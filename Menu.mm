@@ -1526,6 +1526,98 @@ static void UpdateOverlayVisibility(Menu *menu) {
 @end
 
 // =====================================================
+// КНОПКА ОТКРЫТИЯ (запасной вариант, если жест не срабатывает)
+// =====================================================
+
+@interface NovaLauncher : NSObject
++ (void)keepVisible;
++ (void)tap:(UIButton *)button;
++ (void)drag:(UIPanGestureRecognizer *)pan;
+@end
+
+static UIButton *g_launcher = nil;
+
+@implementation NovaLauncher
+
++ (void)keepVisible {
+    UIWindow *window = UIApplication.sharedApplication.keyWindow;
+
+    if (!window) {
+        for (UIWindow *candidate in UIApplication.sharedApplication.windows) {
+            if (!candidate.hidden) {
+                window = candidate;
+                break;
+            }
+        }
+    }
+
+    if (window) {
+        if (!g_launcher) {
+            g_launcher = [UIButton buttonWithType:UIButtonTypeCustom];
+            g_launcher.frame = CGRectMake(60, 90, 46, 46);
+            g_launcher.backgroundColor =
+                [UIColor colorWithRed:0.45 green:0.25 blue:0.85 alpha:0.9];
+            g_launcher.layer.cornerRadius = 6;
+            g_launcher.layer.borderWidth = 1;
+            g_launcher.layer.borderColor = UIColor.whiteColor.CGColor;
+            [g_launcher setTitle:@"N" forState:UIControlStateNormal];
+
+            [g_launcher addTarget:self
+                           action:@selector(tap:)
+                 forControlEvents:UIControlEventTouchUpInside];
+            [g_launcher addGestureRecognizer:
+                [[UIPanGestureRecognizer alloc] initWithTarget:self
+                                                        action:@selector(drag:)]];
+        }
+
+        if (g_launcher.superview != window) {
+            [window addSubview:g_launcher];
+            NovaLog(@"кнопка добавлена на экран");
+        }
+
+        // Пока меню открыто, кнопка не должна его перекрывать.
+        if (!isMenuOpen.load()) {
+            [window bringSubviewToFront:g_launcher];
+        }
+    }
+
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+        dispatch_get_main_queue(),
+        ^{
+            [NovaLauncher keepVisible];
+        }
+    );
+}
+
++ (void)tap:(UIButton *)button {
+    NovaLog(@"нажата кнопка");
+    [Menu showMenu:button];
+}
+
++ (void)drag:(UIPanGestureRecognizer *)pan {
+    UIView *view = pan.view;
+    CGPoint move = [pan translationInView:view.superview];
+    view.center = CGPointMake(view.center.x + move.x, view.center.y + move.y);
+    [pan setTranslation:CGPointZero inView:view.superview];
+}
+
+@end
+
+__attribute__((constructor))
+static void NovaStartLauncher(void) {
+    NovaLog(@"Menu.mm загружен");
+
+    dispatch_after(
+        dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
+        dispatch_get_main_queue(),
+        ^{
+            [NovaLauncher keepVisible];
+        }
+    );
+}
+
+// =====================================================
 // EXTERNAL ENTRY POINT
 // =====================================================
 
