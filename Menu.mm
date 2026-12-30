@@ -67,7 +67,8 @@ static ImU32 ColorU32(ImVec4 c, float alpha = 1.0f) {
 // DESIGNS
 // =====================================================
 
-enum { kPatternNone, kPatternImage, kPatternGrid, kPatternLines, kPatternGradient, kPatternFlow, kPatternStars };
+enum { kPatternNone, kPatternImage, kPatternGrid, kPatternLines, kPatternGradient, kPatternFlow, kPatternStars,
+       kPatternPetals, kPatternBubbles, kPatternSnow };
 
 struct Design {
     const char *name;
@@ -78,12 +79,13 @@ struct Design {
 static const Design kDesigns[] = {
     { "Amethyst", IM_COL32(178,124,255,255), IM_COL32(20,11,36,255),    IM_COL32(24,13,44,215),    IM_COL32(244,238,255,255), IM_COL32(184,166,216,255), kPatternImage },
     { "Graphite", IM_COL32(200,200,205,255), IM_COL32(18,18,20,252),    IM_COL32(29,29,32,255),    IM_COL32(236,236,238,255), IM_COL32(135,135,142,255), kPatternStars },
-    { "Paper",    IM_COL32(40,40,45,255),    IM_COL32(244,243,240,252), IM_COL32(255,255,255,255), IM_COL32(28,28,32,255),    IM_COL32(120,118,115,255), kPatternNone },
+    { "Paper",    IM_COL32(40,40,45,255),    IM_COL32(244,243,240,252), IM_COL32(255,255,255,255), IM_COL32(28,28,32,255),    IM_COL32(120,118,115,255), kPatternPetals },
     { "Neon",     IM_COL32(0,229,255,255),   IM_COL32(6,9,18,252),      IM_COL32(12,19,34,230),    IM_COL32(225,250,255,255), IM_COL32(105,145,165,255), kPatternGrid },
     { "Terminal", IM_COL32(64,230,110,255),  IM_COL32(3,10,5,252),      IM_COL32(7,22,11,230),     IM_COL32(200,255,212,255), IM_COL32(90,150,105,255),  kPatternLines },
     { "Sunset",   IM_COL32(255,132,96,255),  IM_COL32(34,14,34,255),    IM_COL32(48,22,42,215),    IM_COL32(255,240,232,255), IM_COL32(205,160,160,255), kPatternGradient },
     { "Neon Flow", IM_COL32(255,60,200,255), IM_COL32(8,6,18,252), IM_COL32(14,10,28,205),    IM_COL32(248,244,255,255), IM_COL32(165,155,200,255), kPatternFlow },
-    { "Mint",     IM_COL32(92,214,180,255),  IM_COL32(14,28,29,252),    IM_COL32(22,42,42,255),    IM_COL32(232,250,245,255), IM_COL32(128,170,162,255), kPatternNone },
+    { "Winter",   IM_COL32(150,205,255,255), IM_COL32(12,22,42,252),    IM_COL32(22,36,64,255),    IM_COL32(236,246,255,255), IM_COL32(140,165,200,255), kPatternSnow },
+    { "Mint",     IM_COL32(92,214,180,255),  IM_COL32(14,28,29,252),    IM_COL32(22,42,42,255),    IM_COL32(232,250,245,255), IM_COL32(128,170,162,255), kPatternBubbles },
 };
 static const int kDesignCount = (int)(sizeof(kDesigns) / sizeof(kDesigns[0]));
 
@@ -94,6 +96,7 @@ static const char *L(const char *en, const char *ru) { return g_russian ? ru : e
 
 // 0 = меню свёрнуто, 1 = открыто полностью.
 static float g_anim = 1.0f;
+static bool g_effects = true;
 static std::atomic<bool> g_closing(false);
 static ImVec2 g_menuMin(0, 0), g_menuMax(0, 0);
 // Пока открыта палитра или тянут ползунок, список не прокручивается.
@@ -134,6 +137,7 @@ static void ApplyDesign(int index) {
     c[ImGuiCol_WindowBg] = Col(d.bg);
     c[ImGuiCol_PopupBg] = Col(d.bg);
     c[ImGuiCol_ChildBg] = Col(d.card);
+    c[ImGuiCol_ChildBg].w *= 0.82f; // чтобы эффекты просвечивали
     c[ImGuiCol_Border] = Col(d.accent, 0.35f);
     c[ImGuiCol_Separator] = Col(d.accent, 0.25f);
     c[ImGuiCol_CheckMark] = Col(d.accent);
@@ -447,6 +451,127 @@ static void ApplyGenie(ImDrawData *data, ImVec2 screen) {
     }
 }
 
+// Блики на перламутре и пробегающий луч света.
+static void DrawShine(ImDrawList *draw, ImVec2 a, ImVec2 b, float t) {
+    float w = b.x - a.x, h = b.y - a.y;
+
+    float x = a.x + fmodf(t * 0.22f, 1.8f) * w - w * 0.4f;
+    if (g_anim >= 1.0f) {
+        for (int i = -14; i <= 14; i++) {
+            int alpha = (int)(26.0f * (1.0f - fabsf((float)i) / 15.0f));
+            draw->AddLine(ImVec2(x + i * 3.0f + w * 0.3f, a.y), ImVec2(x + i * 3.0f - w * 0.1f, b.y),
+                          IM_COL32(230, 200, 255, alpha), 3.0f);
+        }
+    }
+
+    for (int i = 0; i < 18; i++) {
+        float phase = t * (0.35f + Random(i) * 0.4f) + Random(i + 40);
+        int n = i + (int)phase * 31;
+        float k = sinf((phase - floorf(phase)) * 3.14159f);
+        ImVec2 p(a.x + 10 + Random(n) * (w - 20), a.y + 10 + Random(n + 5) * (h - 20));
+        float size = 7.0f * k * k;
+        ImU32 color = IM_COL32(255, 235, 255, (int)(230 * k));
+        draw->AddLine(ImVec2(p.x - size, p.y), ImVec2(p.x + size, p.y), color, 1.2f);
+        draw->AddLine(ImVec2(p.x, p.y - size), ImVec2(p.x, p.y + size), color, 1.2f);
+        draw->AddCircleFilled(p, 1.6f * k, color, 8);
+    }
+}
+
+// Импульсы бегут по линиям сетки, сверху вниз идёт сканер.
+static void DrawPulses(ImDrawList *draw, ImVec2 a, ImVec2 b, float t) {
+    float w = b.x - a.x, h = b.y - a.y;
+
+    for (int i = 0; i < 14; i++) {
+        bool vertical = i % 2 == 0;
+        float span = vertical ? h : w;
+        float across = (float)(int)(1 + Random(i) * ((vertical ? w : h) / 24.0f - 1)) * 24.0f;
+        float head = fmodf(t * (60.0f + Random(i + 3) * 90.0f) + Random(i + 9) * span, span - 40.0f);
+        for (int k = 0; k < 8; k++) {
+            float d = head + k * 5.0f;
+            ImVec2 p0 = vertical ? ImVec2(a.x + across, a.y + d) : ImVec2(a.x + d, a.y + across);
+            ImVec2 p1 = vertical ? ImVec2(p0.x, p0.y + 5) : ImVec2(p0.x + 5, p0.y);
+            draw->AddLine(p0, p1, IM_COL32(0, 229, 255, 25 + k * 28), 2.0f);
+        }
+    }
+
+    float y = a.y + 20 + fmodf(t * 110.0f, h - 24.0f);
+    for (int k = 0; k < 16; k++) {
+        draw->AddLine(ImVec2(a.x, y - k), ImVec2(b.x, y - k), IM_COL32(0, 229, 255, 60 - k * 4 < 0 ? 0 : 60 - k * 4));
+    }
+}
+
+// «Матричный дождь».
+static void DrawMatrix(ImDrawList *draw, ImVec2 a, ImVec2 b, float t) {
+    float w = b.x - a.x, h = b.y - a.y;
+    int columns = (int)(w / 14.0f);
+
+    for (int i = 0; i < columns; i++) {
+        float head = fmodf(t * (45.0f + Random(i) * 80.0f) + Random(i + 17) * h, h + 160.0f);
+        for (int k = 0; k < 11; k++) {
+            float y = head - k * 14.0f;
+            if (y < 0 || y > h - 16) continue;
+            int code = 33 + (int)(Random(i * 97 + (int)((head - y) / 14) + (int)(t * 6 + i + k) * 13) * 90);
+            char glyph[2] = { (char)code, 0 };
+            ImU32 color = k == 0 ? IM_COL32(220, 255, 225, 230) : IM_COL32(64, 230, 110, 170 - k * 15);
+            draw->AddText(ImVec2(a.x + 4 + i * 14.0f, a.y + y), color, glyph);
+        }
+    }
+}
+
+// Солнце и три волны.
+static void DrawSunset(ImDrawList *draw, ImVec2 a, ImVec2 b, float t) {
+    float w = b.x - a.x, h = b.y - a.y;
+    ImVec2 sun(a.x + w * 0.5f, a.y + h * 0.66f + sinf(t * 0.5f) * 6.0f);
+    float radius = w * 0.2f;
+
+    for (int i = 5; i >= 1; i--) {
+        draw->AddCircleFilled(sun, radius + i * 9.0f + sinf(t * 2.0f) * 2.0f, IM_COL32(255, 150, 90, 14), 64);
+    }
+    draw->AddCircleFilled(sun, radius, IM_COL32(255, 176, 100, 210), 64);
+
+    const ImU32 colors[3] = {
+        IM_COL32(190, 70, 100, 150), IM_COL32(125, 45, 90, 185), IM_COL32(70, 25, 66, 225)
+    };
+    for (int layer = 0; layer < 3; layer++) {
+        float base = a.y + h * (0.72f + layer * 0.08f);
+        const int parts = 40;
+        for (int i = 0; i < parts; i++) {
+            float x0 = a.x + w * i / parts, x1 = a.x + w * (i + 1) / parts;
+            float speed = t * (1.0f + layer * 0.45f);
+            float y0 = base + sinf(i * 0.32f + speed + layer * 2) * 9.0f;
+            float y1 = base + sinf((i + 1) * 0.32f + speed + layer * 2) * 9.0f;
+            draw->AddQuadFilled(ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(x1, b.y), ImVec2(x0, b.y), colors[layer]);
+        }
+    }
+}
+
+// Частицы: лепестки, пузырьки или снег.
+static void DrawParticles(ImDrawList *draw, ImVec2 a, ImVec2 b, float t, int kind) {
+    float w = b.x - a.x, h = b.y - a.y;
+    int count = kind == kPatternSnow ? 70 : 30;
+
+    for (int i = 0; i < count; i++) {
+        float speed = 12.0f + Random(i + 2) * 32.0f;
+        float path = fmodf(Random(i + 1) * h + t * speed, h - 24.0f);
+        float x = a.x + 12 + Random(i) * (w - 24) + sinf(t * (0.6f + Random(i + 4)) + i) * 8.0f;
+        float y = kind == kPatternBubbles ? b.y - 12 - path : a.y + 12 + path;
+        float size = 1.0f + Random(i + 3) * 2.5f;
+
+        if (kind == kPatternSnow) {
+            draw->AddCircleFilled(ImVec2(x, y), size, IM_COL32(255, 255, 255, 190), 10);
+        } else if (kind == kPatternBubbles) {
+            draw->AddCircle(ImVec2(x, y), size * 3.0f, IM_COL32(120, 240, 205, 120), 20, 1.2f);
+            draw->AddCircleFilled(ImVec2(x - size, y - size), size * 0.6f, IM_COL32(230, 255, 248, 150), 8);
+        } else {
+            float angle = t * (0.8f + Random(i + 5)) + i;
+            float cs = cosf(angle) * size * 2.4f, sn = sinf(angle) * size * 2.4f;
+            draw->AddQuadFilled(ImVec2(x + cs, y + sn), ImVec2(x - sn * 0.5f, y + cs * 0.5f),
+                                ImVec2(x - cs, y - sn), ImVec2(x + sn * 0.5f, y - cs * 0.5f),
+                                IM_COL32(236, 130, 160, 130));
+        }
+    }
+}
+
 static void DrawBackground() {
     const Design &d = kDesigns[g_design];
     ImDrawList *draw = ImGui::GetWindowDrawList();
@@ -467,8 +592,19 @@ static void DrawBackground() {
     } else if (d.pattern == kPatternLines) {
         for (float y = a.y + 4; y < b.y; y += 5) draw->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), IM_COL32(64, 230, 110, 14));
     }
-    if (d.pattern == kPatternStars) {
-        DrawStars(draw, a, b);
+    if (g_effects) {
+        float t = (float)ImGui::GetTime();
+        switch (d.pattern) {
+            case kPatternImage:    DrawShine(draw, a, b, t); break;
+            case kPatternStars:    DrawStars(draw, a, b); break;
+            case kPatternGrid:     DrawPulses(draw, a, b, t); break;
+            case kPatternLines:    DrawMatrix(draw, a, b, t); break;
+            case kPatternGradient: DrawSunset(draw, a, b, t); break;
+            case kPatternPetals:
+            case kPatternBubbles:
+            case kPatternSnow:     DrawParticles(draw, a, b, t, d.pattern); break;
+            default: break;
+        }
     }
     if (d.pattern == kPatternFlow) {
         DrawFlow(draw, a, b);
@@ -635,6 +771,10 @@ static bool DrawMenuWindow(float screenW, float screenH) {
             ImGui::OpenPopup("DESIGN_WINDOW");
         }
         ImGui::PopStyleColor();
+
+        BeginCard("EFFECTS");
+        ImGui::Checkbox(L("Effects###fx", "Эффекты###fx"), &g_effects);
+        ImGui::EndChild();
 
         BeginCard("LANGUAGE");
         ImGui::TextDisabled("%s", L("Language", "Язык"));
