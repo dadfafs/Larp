@@ -110,7 +110,7 @@ static const char *L(const char *en, const char *ru) { return g_russian ? ru : e
 // 0 = меню свёрнуто, 1 = открыто полностью.
 static float g_anim = 1.0f;
 static bool g_firstFrameLogged = false;
-static bool g_effects = false; // включаются в настройках
+static bool g_effects = true;
 static std::atomic<bool> g_closing(false);
 static ImVec2 g_menuMin(0, 0), g_menuMax(0, 0);
 // Пока открыта палитра или тянут ползунок, список не прокручивается.
@@ -631,6 +631,19 @@ static void DrawBackground() {
 // UI
 // =====================================================
 
+// Стеклянный блик сверху и тень снизу.
+static void EndCard() {
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    ImVec2 a = ImGui::GetWindowPos();
+    ImVec2 size = ImGui::GetWindowSize();
+    ImVec2 b(a.x + size.x, a.y + size.y);
+    ImU32 light = IM_COL32(255, 255, 255, 24), clear = IM_COL32(255, 255, 255, 0);
+    draw->AddRectFilledMultiColor(ImVec2(a.x + 1, a.y + 1), ImVec2(b.x - 1, a.y + size.y * 0.45f),
+                                  light, light, clear, clear);
+    draw->AddLine(ImVec2(a.x + 2, b.y - 2), ImVec2(b.x - 2, b.y - 2), IM_COL32(0, 0, 0, 70), 2.0f);
+    ImGui::EndChild();
+}
+
 static void BeginCard(const char *id) {
     ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY);
 }
@@ -676,7 +689,7 @@ static void Feature(const char *name, bool *enabled, ImVec4 *color) {
         ImGui::SameLine(right - ImGui::GetFrameHeight());
         ColorSquare(name, color);
     }
-    ImGui::EndChild();
+    EndCard();
 }
 
 static void RadiusSlider(const char *label, const char *id, float *value) {
@@ -686,34 +699,107 @@ static void RadiusSlider(const char *label, const char *id, float *value) {
     if (ImGui::IsItemActive()) g_blockScroll = true;
 }
 
+// Миниатюра меню в стиле конкретного дизайна.
+static void DrawPreview(ImDrawList *draw, ImVec2 a, ImVec2 b, const Design &d) {
+    float w = b.x - a.x, h = b.y - a.y;
+    draw->PushClipRect(a, b, true);
+    draw->AddRectFilled(a, b, d.bg | IM_COL32_A_MASK, 6.0f);
+
+    if (d.pattern == kPatternImage) {
+        DrawImageCover(draw, a, b, 6.0f);
+    } else if (d.pattern == kPatternGradient) {
+        ImU32 top = IM_COL32(150, 60, 80, 255);
+        draw->AddRectFilledMultiColor(a, b, top, top, d.bg, d.bg);
+        draw->AddCircleFilled(ImVec2(a.x + w * 0.5f, a.y + h * 0.62f), w * 0.22f, IM_COL32(255, 176, 100, 230), 32);
+        draw->AddRectFilled(ImVec2(a.x, a.y + h * 0.66f), b, IM_COL32(95, 35, 78, 235));
+    } else if (d.pattern == kPatternGrid) {
+        for (float x = a.x + 12; x < b.x; x += 12) draw->AddLine(ImVec2(x, a.y), ImVec2(x, b.y), IM_COL32(0, 229, 255, 40));
+        for (float y = a.y + 12; y < b.y; y += 12) draw->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), IM_COL32(0, 229, 255, 40));
+    } else if (d.pattern == kPatternLines) {
+        for (int i = 0; i < 30; i++) {
+            ImVec2 p(a.x + 3 + (i % 8) * (w - 6) / 8, a.y + Random(i) * h);
+            draw->AddLine(p, ImVec2(p.x, p.y + 9), IM_COL32(64, 230, 110, 60 + (int)(Random(i + 3) * 150)), 2.0f);
+        }
+    } else if (d.pattern == kPatternFlow) {
+        for (int i = 0; i < 3; i++) {
+            ImVec2 c(a.x + w * (0.2f + 0.3f * i), a.y + h * (0.3f + 0.25f * i));
+            for (int r = 5; r >= 1; r--) draw->AddCircleFilled(c, w * 0.08f * r, ImGui::GetColorU32(Flow(i / 3.0f, 0.07f)), 24);
+        }
+    } else if (d.pattern != kPatternNone) {
+        for (int i = 0; i < 22; i++) {
+            ImVec2 p(a.x + Random(i) * w, a.y + Random(i + 30) * h);
+            if (d.pattern == kPatternPetals) draw->AddCircleFilled(p, 2.5f, IM_COL32(236, 130, 160, 170), 8);
+            else if (d.pattern == kPatternBubbles) draw->AddCircle(p, 2.0f + Random(i + 5) * 4.0f, IM_COL32(120, 240, 205, 160), 14);
+            else draw->AddCircleFilled(p, 0.6f + Random(i + 5) * 1.3f, IM_COL32(255, 255, 255, 220), 8);
+        }
+    }
+
+    // Мини-интерфейс: шапка и две карточки с галочками.
+    ImU32 accent = d.pattern == kPatternFlow ? ImGui::GetColorU32(Flow(0.0f)) : d.accent;
+    for (int row = 0; row < 3; row++) {
+        float y = a.y + 6 + row * (h - 28) / 3.0f;
+        ImVec2 r0(a.x + 6, y), r1(b.x - 6, y + (h - 28) / 3.0f - 4);
+        float mid = (r0.y + r1.y) * 0.5f;
+        draw->AddRectFilled(r0, r1, d.card, 2.0f);
+        draw->AddRect(r0, r1, (accent & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 90), 2.0f);
+        if (row > 0) draw->AddRectFilled(ImVec2(r0.x + 4, mid - 3), ImVec2(r0.x + 10, mid + 3), accent, 1.0f);
+        draw->AddLine(ImVec2(r0.x + (row ? 15 : 5), mid), ImVec2(r0.x + w * (row ? 0.55f : 0.35f), mid), d.text, 2.0f);
+    }
+    draw->PopClipRect();
+}
+
 static void DesignWindow(float screenW, float screenH) {
-    float width = fminf(290.0f, screenW - 30.0f);
+    // В горизонтальном экране 5 колонок, в вертикальном 3: всё влезает без прокрутки.
+    int columns = screenW > screenH ? 5 : 3;
+    int rows = (kDesignCount + columns - 1) / columns;
+    float gap = 8.0f;
+    float tileW = fminf(100.0f, (screenW - 44.0f - gap * (columns - 1)) / columns);
+    float tileH = fminf(128.0f, (screenH - 170.0f - gap * (rows - 1)) / rows);
+    float width = tileW * columns + gap * (columns - 1) + 28.0f;
+
     ImGui::SetNextWindowPos(ImVec2(screenW * 0.5f, screenH * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, screenH - 30.0f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(width, 0), ImVec2(width, screenH));
 
     if (!ImGui::BeginPopupModal("DESIGN_WINDOW", nullptr,
             ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
+            ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
             ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings)) {
         return;
     }
 
+    g_blockScroll = true;
     ImGui::TextUnformatted(L("CHOOSE DESIGN", "ВЫБЕРИ ДИЗАЙН"));
-    ImGui::Separator();
 
     for (int i = 0; i < kDesignCount; i++) {
+        if (i % columns != 0) ImGui::SameLine(0.0f, gap);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("tile", ImVec2(tileW, tileH))) ApplyDesign(i);
+        ImGui::PopID();
+
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImVec2 preview(b.x, b.y - 20.0f);
         bool selected = (g_design == i);
-        if (ImGui::Checkbox(kDesigns[i].name, &selected)) {
-            ApplyDesign(i);
+
+        draw->AddRectFilled(ImVec2(a.x + 2, a.y + 4), ImVec2(b.x + 2, preview.y + 4), IM_COL32(0, 0, 0, 90), 7.0f);
+        DrawPreview(draw, a, preview, kDesigns[i]);
+        draw->AddRect(a, preview,
+            selected ? ImGui::GetColorU32(ImGuiCol_CheckMark) : IM_COL32(128, 128, 140, 110),
+            6.0f, 0, selected ? 2.5f : 1.0f);
+
+        ImVec2 text = ImGui::CalcTextSize(kDesigns[i].name);
+        draw->AddText(ImVec2(a.x + (tileW - text.x) * 0.5f, preview.y + 3.0f),
+            ImGui::GetColorU32(selected ? ImGuiCol_Text : ImGuiCol_TextDisabled), kDesigns[i].name);
+
+        if (selected) {
+            ImVec2 c(b.x - 11.0f, a.y + 11.0f);
+            draw->AddCircleFilled(c, 9.0f, ImGui::GetColorU32(ImGuiCol_CheckMark), 24);
+            ImVec2 tick[3] = { ImVec2(c.x - 4, c.y), ImVec2(c.x - 1, c.y + 3), ImVec2(c.x + 5, c.y - 3) };
+            draw->AddPolyline(tick, 3, kDesigns[i].bg | IM_COL32_A_MASK, 0, 2.0f);
         }
-        // Маленький образец цвета справа.
-        ImVec2 min = ImGui::GetItemRectMin();
-        float right = ImGui::GetWindowPos().x + ImGui::GetWindowSize().x - 16.0f;
-        ImGui::GetWindowDrawList()->AddRectFilled(
-            ImVec2(right - 16.0f, min.y + 7.0f), ImVec2(right, min.y + 23.0f), kDesigns[i].pattern == kPatternFlow ? ImGui::GetColorU32(Flow(0.0f)) : kDesigns[i].accent);
     }
 
-    ImGui::Separator();
-    if (ImGui::Button(L("DONE", "ГОТОВО"), ImVec2(-1.0f, 36.0f))) {
+    if (ImGui::Button(L("DONE", "ГОТОВО"), ImVec2(-1.0f, 38.0f))) {
         ImGui::CloseCurrentPopup();
     }
     ImGui::EndPopup();
@@ -740,7 +826,7 @@ static bool DrawMenuWindow(float screenW, float screenH) {
     float side = ImGui::GetFrameHeight();
     ImGui::SameLine(right - side);
     if (ImGui::Button("X", ImVec2(side, side))) close = true;
-    ImGui::EndChild();
+    EndCard();
 
     const char *tabs[] = {
         L("VISUALS###t0", "ВИЗУАЛ###t0"), L("AIM###t1", "АИМ###t1"), L("SETTINGS###t2", "НАСТРОЙКИ###t2") };
@@ -770,14 +856,14 @@ static bool DrawMenuWindow(float screenW, float screenH) {
         BeginCard("AIMBOT");
         ImGui::Checkbox(L("Aimbot###aim_on", "Аимбот###aim_on"), &show_aimbot);
         if (show_aimbot) RadiusSlider(L("AIM RADIUS", "РАДИУС АИМА"), "##aim", &aim_radius);
-        ImGui::EndChild();
+        EndCard();
 
         Feature(L("Silent Aim", "Сайлент аим"), &show_silent, nullptr);
         if (show_silent) {
             Feature(L("Show FOV", "Показать FOV"), &show_fov, &fovColor);
             BeginCard("FOV");
             RadiusSlider(L("FOV RADIUS", "РАДИУС FOV"), "##fov", &fov_radius);
-            ImGui::EndChild();
+            EndCard();
         }
     } else {
         ImGui::PushStyleColor(ImGuiCol_Button, Col(kDesigns[g_design].card));
@@ -788,7 +874,7 @@ static bool DrawMenuWindow(float screenW, float screenH) {
 
         BeginCard("EFFECTS");
         ImGui::Checkbox(L("Effects###fx", "Эффекты###fx"), &g_effects);
-        ImGui::EndChild();
+        EndCard();
 
         BeginCard("LANGUAGE");
         ImGui::TextDisabled("%s", L("Language", "Язык"));
@@ -796,13 +882,13 @@ static bool DrawMenuWindow(float screenW, float screenH) {
         if (ImGui::RadioButton("Русский", g_russian)) g_russian = true;
         ImGui::SameLine(half);
         if (ImGui::RadioButton("English", !g_russian)) g_russian = false;
-        ImGui::EndChild();
+        EndCard();
 
         BeginCard("INFO");
         ImGui::TextDisabled(L("Design: %s", "Дизайн: %s"), kDesigns[g_design].name);
         ImGui::TextDisabled(L("Image: %s", "Картинка: %s"),
             g_bgTexture ? L("READY", "ГОТОВА") : L("NOT LOADED", "НЕ ЗАГРУЖЕНА"));
-        ImGui::EndChild();
+        EndCard();
 
         DesignWindow(screenW, screenH);
     }
@@ -1524,98 +1610,6 @@ static void UpdateOverlayVisibility(Menu *menu) {
 }
 
 @end
-
-// =====================================================
-// КНОПКА ОТКРЫТИЯ (запасной вариант, если жест не срабатывает)
-// =====================================================
-
-@interface NovaLauncher : NSObject
-+ (void)keepVisible;
-+ (void)tap:(UIButton *)button;
-+ (void)drag:(UIPanGestureRecognizer *)pan;
-@end
-
-static UIButton *g_launcher = nil;
-
-@implementation NovaLauncher
-
-+ (void)keepVisible {
-    UIWindow *window = UIApplication.sharedApplication.keyWindow;
-
-    if (!window) {
-        for (UIWindow *candidate in UIApplication.sharedApplication.windows) {
-            if (!candidate.hidden) {
-                window = candidate;
-                break;
-            }
-        }
-    }
-
-    if (window) {
-        if (!g_launcher) {
-            g_launcher = [UIButton buttonWithType:UIButtonTypeCustom];
-            g_launcher.frame = CGRectMake(60, 90, 46, 46);
-            g_launcher.backgroundColor =
-                [UIColor colorWithRed:0.45 green:0.25 blue:0.85 alpha:0.9];
-            g_launcher.layer.cornerRadius = 6;
-            g_launcher.layer.borderWidth = 1;
-            g_launcher.layer.borderColor = UIColor.whiteColor.CGColor;
-            [g_launcher setTitle:@"N" forState:UIControlStateNormal];
-
-            [g_launcher addTarget:self
-                           action:@selector(tap:)
-                 forControlEvents:UIControlEventTouchUpInside];
-            [g_launcher addGestureRecognizer:
-                [[UIPanGestureRecognizer alloc] initWithTarget:self
-                                                        action:@selector(drag:)]];
-        }
-
-        if (g_launcher.superview != window) {
-            [window addSubview:g_launcher];
-            NovaLog(@"кнопка добавлена на экран");
-        }
-
-        // Пока меню открыто, кнопка не должна его перекрывать.
-        if (!isMenuOpen.load()) {
-            [window bringSubviewToFront:g_launcher];
-        }
-    }
-
-    dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
-        dispatch_get_main_queue(),
-        ^{
-            [NovaLauncher keepVisible];
-        }
-    );
-}
-
-+ (void)tap:(UIButton *)button {
-    NovaLog(@"нажата кнопка");
-    [Menu showMenu:button];
-}
-
-+ (void)drag:(UIPanGestureRecognizer *)pan {
-    UIView *view = pan.view;
-    CGPoint move = [pan translationInView:view.superview];
-    view.center = CGPointMake(view.center.x + move.x, view.center.y + move.y);
-    [pan setTranslation:CGPointZero inView:view.superview];
-}
-
-@end
-
-__attribute__((constructor))
-static void NovaStartLauncher(void) {
-    NovaLog(@"Menu.mm загружен");
-
-    dispatch_after(
-        dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC),
-        dispatch_get_main_queue(),
-        ^{
-            [NovaLauncher keepVisible];
-        }
-    );
-}
 
 // =====================================================
 // EXTERNAL ENTRY POINT
