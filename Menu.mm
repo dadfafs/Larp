@@ -215,52 +215,46 @@ static void ApplyTheme(int theme) {
 // PEARL BASE64 TEXTURES
 // =====================================================
 
-// Supports both rootful and rootless package paths.
-static NSString *PearlFilePath(NSString *filename) {
-    NSArray<NSString *> *paths = @[
-        [@"/var/jb/Library/Application Support/333"
-            stringByAppendingPathComponent:filename],
+// Red.txt, Blue.txt и Purple.txt вшиваются прямо в dylib во время компиляции,
+// поэтому на устройстве никакие файлы не нужны.
+// Все три .txt должны лежать рядом с Makefile (в корне проекта).
+#define EMBED_FILE(symbol, file)                \
+    __asm__(                                    \
+        ".section __TEXT,__const\n"             \
+        ".private_extern _" #symbol "\n"        \
+        ".globl _" #symbol "\n"                 \
+        "_" #symbol ":\n"                       \
+        ".incbin \"" file "\"\n"                 \
+        ".private_extern _" #symbol "_end\n"    \
+        ".globl _" #symbol "_end\n"             \
+        "_" #symbol "_end:\n"                   \
+        ".text\n"                               \
+    );                                          \
+    extern "C" const char symbol[];             \
+    extern "C" const char symbol##_end[];
 
-        [@"/Library/Application Support/333"
-            stringByAppendingPathComponent:filename]
-    ];
-
-    NSFileManager *fm = [NSFileManager defaultManager];
-
-    for (NSString *path in paths) {
-        if ([fm fileExistsAtPath:path]) {
-            return path;
-        }
-    }
-
-    // Return the rootful path so the error log is informative.
-    return [paths objectAtIndex:1];
-}
+EMBED_FILE(nova_red_b64, "Red.txt")
+EMBED_FILE(nova_blue_b64, "Blue.txt")
+EMBED_FILE(nova_purple_b64, "Purple.txt")
 
 static id<MTLTexture> LoadBase64Texture(
     id<MTLDevice> device,
-    NSString *filename
+    NSString *filename,
+    const char *start,
+    const char *end
 ) {
-    if (!device || filename.length == 0) {
+    if (!device || !start || end <= start) {
         return nil;
     }
 
-    NSString *path = PearlFilePath(filename);
-
-    NSError *readError = nil;
-
-    NSString *base64 = [NSString
-        stringWithContentsOfFile:path
+    NSString *base64 = [[NSString alloc]
+        initWithBytes:start
+        length:(NSUInteger)(end - start)
         encoding:NSUTF8StringEncoding
-        error:&readError
     ];
 
     if (!base64) {
-        NSLog(
-            @"[NOVA] Cannot read texture file %@: %@",
-            path,
-            readError
-        );
+        NSLog(@"[NOVA] Embedded text is not UTF-8: %@", filename);
         return nil;
     }
 
@@ -351,13 +345,28 @@ static void LoadPearlTextures(id<MTLDevice> device) {
     g_texturesAttempted = true;
 
     g_redTexture =
-        LoadBase64Texture(device, @"Red.txt");
+        LoadBase64Texture(
+            device,
+            @"Red.txt",
+            nova_red_b64,
+            nova_red_b64_end
+        );
 
     g_blueTexture =
-        LoadBase64Texture(device, @"Blue.txt");
+        LoadBase64Texture(
+            device,
+            @"Blue.txt",
+            nova_blue_b64,
+            nova_blue_b64_end
+        );
 
     g_purpleTexture =
-        LoadBase64Texture(device, @"Purple.txt");
+        LoadBase64Texture(
+            device,
+            @"Purple.txt",
+            nova_purple_b64,
+            nova_purple_b64_end
+        );
 
     NSLog(
         @"[NOVA] Base64 textures: RED=%d BLUE=%d PURPLE=%d",
