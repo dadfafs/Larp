@@ -63,6 +63,19 @@ static ImU32 ColorU32(ImVec4 c, float alpha = 1.0f) {
     );
 }
 
+// Пишет в Documents/3.txt, тот же файл, что и Tweak.xm.
+static void NovaLog(NSString *message) {
+    NSString *documents = NSSearchPathForDirectoriesInDomains(
+        NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = [documents stringByAppendingPathComponent:@"3.txt"];
+    FILE *file = fopen(path.fileSystemRepresentation, "a");
+    if (file) {
+        fprintf(file, "[menu] %s\n", message.UTF8String);
+        fclose(file);
+    }
+    NSLog(@"[NOVA] %@", message);
+}
+
 // =====================================================
 // DESIGNS
 // =====================================================
@@ -96,7 +109,8 @@ static const char *L(const char *en, const char *ru) { return g_russian ? ru : e
 
 // 0 = меню свёрнуто, 1 = открыто полностью.
 static float g_anim = 1.0f;
-static bool g_effects = true;
+static bool g_firstFrameLogged = false;
+static bool g_effects = false; // включаются в настройках
 static std::atomic<bool> g_closing(false);
 static ImVec2 g_menuMin(0, 0), g_menuMax(0, 0);
 // Пока открыта палитра или тянут ползунок, список не прокручивается.
@@ -1363,6 +1377,11 @@ static void UpdateOverlayVisibility(Menu *menu) {
     [cb presentDrawable:drawable];
     [cb commit];
 
+    if (isMenuOpen.load() && g_anim >= 1.0f && !g_firstFrameLogged) {
+        g_firstFrameLogged = true;
+        NovaLog(@"меню отрисовано");
+    }
+
     // =================================================
     // CLOSE MENU
     // =================================================
@@ -1394,6 +1413,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
 
 + (void)showMenu:(id)sender {
     (void)sender;
+    NovaLog(@"showMenu: жест получен");
 
     dispatch_async(
         dispatch_get_main_queue(),
@@ -1435,7 +1455,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             }
 
             if (!window) {
-                NSLog(@"[NOVA] No active window");
+                NovaLog(@"ошибка: нет активного окна");
                 return;
             }
 
@@ -1448,7 +1468,8 @@ static void UpdateOverlayVisibility(Menu *menu) {
                 !g_imgui ||
                 !g_metal) {
 
-                NSLog(@"[NOVA] Menu initialization failed");
+                NovaLog([NSString stringWithFormat:@"ошибка инициализации: device=%d queue=%d imgui=%d metal=%d",
+                    sharedMenu.device != nil, sharedMenu.queue != nil, g_imgui, g_metal]);
                 return;
             }
 
@@ -1457,7 +1478,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             if (!menuView ||
                 ![menuView isKindOfClass:[MTKView class]]) {
 
-                NSLog(@"[NOVA] Metal view unavailable");
+                NovaLog(@"ошибка: нет Metal view");
                 return;
             }
 
@@ -1481,6 +1502,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
                 }
                 g_closing.store(false);
                 isMenuOpen.store(true);
+                g_firstFrameLogged = false;
             } else {
                 g_closing.store(true);
             }
@@ -1496,6 +1518,7 @@ static void UpdateOverlayVisibility(Menu *menu) {
             }
 
             UpdateOverlayVisibility(sharedMenu);
+            NovaLog(newState ? @"меню открывается" : @"меню закрывается");
         }
     );
 }
